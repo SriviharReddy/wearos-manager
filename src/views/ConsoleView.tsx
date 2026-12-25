@@ -1,83 +1,82 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/common/Button";
+import { useDeviceStore } from "@/store/useDeviceStore";
+import { useConsoleStore } from "@/store/useConsoleStore";
+import { useLogStore } from "@/store/useLogStore";
+import { parseCommandArgs } from "@/utils/format";
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal, Send, Trash2, Copy, Check } from "lucide-react";
 
-interface CommandLog {
-  id: string;
-  command: string;
-  output: string;
-  isError: boolean;
-  timestamp: string;
-}
+const GLOBAL_ADB_SUBCOMMANDS = new Set([
+  "devices",
+  "connect",
+  "disconnect",
+  "pair",
+  "version",
+  "help",
+  "start-server",
+  "kill-server",
+  "reconnect",
+  "keygen",
+]);
 
 export const ConsoleView: React.FC = () => {
   const { t } = useTranslation();
+  const activeSerial = useDeviceStore((s) => s.activeSerial);
+  const { logs, history, addLog, pushHistory, clearLogs } = useConsoleStore();
+
   const [input, setInput] = useState("");
-  const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
-  const [logs, setLogs] = useState<CommandLog[]>([
-    {
-      id: "init",
-      command: "adb version",
-      output: "Android Debug Bridge console ready. You can type commands directly (e.g. 'shell getprop', 'devices', 'shell pm list packages').",
-      isError: false,
-      timestamp: new Date().toLocaleTimeString(),
-    },
-  ]);
   const [isRunning, setIsRunning] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleExecute = async (e: React.FormEvent) => {
     e.preventDefault();
     const rawCmd = input.trim();
     if (!rawCmd || isRunning) return;
 
-    let args: string[] = [];
-    if (rawCmd.startsWith("adb ")) {
-      args = rawCmd.substring(4).trim().split(/\s+/);
-    } else {
-      args = rawCmd.split(/\s+/);
+    const stripped = rawCmd.startsWith("adb ")
+      ? rawCmd.substring(4).trim()
+      : rawCmd === "adb"
+      ? ""
+      : rawCmd;
+    let args = parseCommandArgs(stripped);
+    if (args.length === 0) return;
+
+    // Automatically scope device-targeted commands to activeSerial unless user passed -s
+    const hasSerialFlag = args.includes("-s") || args.includes("-d") || args.includes("-e");
+    if (activeSerial && !hasSerialFlag && !GLOBAL_ADB_SUBCOMMANDS.has(args[0])) {
+      args = ["-s", activeSerial, ...args];
     }
 
     setIsRunning(true);
     setInput("");
-    setHistory((prev) => [rawCmd, ...prev.filter((h) => h !== rawCmd)]);
+    pushHistory(rawCmd);
     setHistoryIndex(-1);
 
+    const displayCmd = `adb ${args.join(" ")}`;
     try {
       const output = await invoke<string>("execute_raw_adb", { args });
-      setLogs((prev) => [
-        ...prev,
-        {
-          id: Math.random().toString(36).substring(2, 9),
-          command: `adb ${args.join(" ")}`,
-          output: output || "(No output returned)",
-          isError: false,
-          timestamp: new Date().toLocaleTimeString(),
-        },
-      ]);
-      setIsRunning(false);
+      addLog(displayCmd, output || "(No output returned)", false);
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      setLogs((prev) => [
-        ...prev,
-        {
-          id: Math.random().toString(36).substring(2, 9),
-          command: `adb ${args.join(" ")}`,
-          output: errMsg,
-          isError: true,
-          timestamp: new Date().toLocaleTimeString(),
-        },
-      ]);
+      addLog(displayCmd, errMsg, true);
+    } finally {
       setIsRunning(false);
     }
   };
@@ -103,26 +102,27 @@ export const ConsoleView: React.FC = () => {
     }
   };
 
-  const handleCopyLogs = () => {
-    const text = logs
-      .map((l) => `> ${l.command}\n${l.output}\n`)
-      .join("\n");
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyLogs = async () => {
+    try {
+      const text = logs.map((l) => `> ${l.command}\n${l.output}\n`).join("\n");
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      useLogStore.getState().addLog("error", `Clipboard copy failed: ${msg}`);
+    }
   };
 
   return (
     <div className="flex-1 overflow-hidden p-5 flex flex-col space-y-3.5">
-      {/* Header */}
       <div className="flex items-center justify-between shrink-0">
         <div>
           <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
             {t("console.title")}
           </h2>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            {t("console.description")}
-          </p>
+          <p className="text-xs text-zinc-400 mt-0.5">{t("console.description")}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -130,14 +130,20 @@ export const ConsoleView: React.FC = () => {
             size="sm"
             variant="secondary"
             onClick={handleCopyLogs}
-            leftIcon={copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            leftIcon={
+              copied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )
+            }
           >
             Copy
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setLogs([])}
+            onClick={clearLogs}
             leftIcon={<Trash2 className="w-3.5 h-3.5" />}
           >
             {t("console.clearBtn")}
@@ -145,13 +151,12 @@ export const ConsoleView: React.FC = () => {
         </div>
       </div>
 
-      {/* Terminal Output Area */}
-      <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl p-3.5 font-mono text-xs overflow-y-auto space-y-3 shadow-inner">
+      <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl p-3.5 font-mono text-xs overflow-y-auto space-y-3 shadow-inner select-text">
         {logs.map((log) => (
           <div key={log.id} className="space-y-1">
-            <div className="flex items-center gap-2 text-zinc-300 font-medium select-none">
-              <span className="text-zinc-600 text-[11px]">[{log.timestamp}]</span>
-              <span className="text-zinc-500">&gt;</span>
+            <div className="flex items-center gap-2 text-zinc-300 font-medium">
+              <span className="text-zinc-600 text-[11px] select-none">[{log.timestamp}]</span>
+              <span className="text-zinc-500 select-none">&gt;</span>
               <span className="text-zinc-200">{log.command}</span>
             </div>
             <pre
@@ -168,7 +173,6 @@ export const ConsoleView: React.FC = () => {
         <div ref={bottomRef} />
       </div>
 
-      {/* Command Input Bar */}
       <form onSubmit={handleExecute} className="flex gap-2 shrink-0">
         <div className="relative flex-1">
           <div className="absolute left-3 top-1/2 -translate-y-1/2 flex items-center gap-1 text-zinc-500 font-mono text-xs select-none">

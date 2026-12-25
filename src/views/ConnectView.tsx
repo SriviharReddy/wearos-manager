@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useDeviceStore } from "@/store/useDeviceStore";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/common/Button";
@@ -17,7 +17,6 @@ export const ConnectView: React.FC = () => {
     clearHistory,
     deleteHistoryEntry,
     devices,
-    activeSerial,
   } = useDeviceStore();
 
   const [ip, setIp] = useState<string>("192.168.1.");
@@ -26,38 +25,47 @@ export const ConnectView: React.FC = () => {
   const [pairIp, setPairIp] = useState<string>("192.168.1.");
   const [pairPort, setPairPort] = useState<string>("");
   const [pairCode, setPairCode] = useState<string>("");
+  const [confirmClearOpen, setConfirmClearOpen] = useState<boolean>(false);
+  const prefilledRef = useRef(false);
 
   useEffect(() => {
     loadHistory();
-    if (history.length > 0) {
+  }, [loadHistory]);
+
+  useEffect(() => {
+    if (!prefilledRef.current && history.length > 0) {
+      prefilledRef.current = true;
       setIp(history[0].ip);
       setPort(String(history[0].port));
       setPairIp(history[0].ip);
     }
-  }, []);
+  }, [history]);
 
   const handleConnect = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const portNum = parseInt(port, 10);
-    if (!ip || isNaN(portNum)) return;
-    await connect(ip, portNum);
+    if (!ip.trim() || isNaN(portNum) || portNum < 1 || portNum > 65535) return;
+    await connect(ip.trim(), portNum);
   };
 
   const handlePair = async (e: React.FormEvent) => {
     e.preventDefault();
     const portNum = parseInt(pairPort, 10);
-    if (!pairIp || isNaN(portNum) || !pairCode) return;
+    const cleanCode = pairCode.replace(/\D/g, "");
+    if (!pairIp.trim() || isNaN(portNum) || portNum < 1 || portNum > 65535 || cleanCode.length !== 6) {
+      return;
+    }
 
-    const ok = await pair(pairIp, portNum, pairCode);
+    const ok = await pair(pairIp.trim(), portNum, cleanCode);
     if (ok) {
       setIsPairModalOpen(false);
-      setIp(pairIp);
+      setPairCode("");
+      setIp(pairIp.trim());
     }
   };
 
   return (
     <div className="flex-1 overflow-y-auto p-5 space-y-4">
-      {/* Header */}
       <div>
         <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
           {t("connect.title")}
@@ -67,9 +75,8 @@ export const ConnectView: React.FC = () => {
         </p>
       </div>
 
-      {/* Main Connection Form */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-xs space-y-4">
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
             <Wifi className="w-3.5 h-3.5 text-zinc-400" />
             <span>{t("connect.connectBtn")}</span>
@@ -77,10 +84,14 @@ export const ConnectView: React.FC = () => {
 
           <form onSubmit={handleConnect} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">
+              <label
+                htmlFor="connect-ip"
+                className="block text-xs font-medium text-zinc-300 mb-1"
+              >
                 {t("connect.ipAddress")}
               </label>
               <input
+                id="connect-ip"
                 type="text"
                 value={ip}
                 onChange={(e) => setIp(e.target.value)}
@@ -91,11 +102,17 @@ export const ConnectView: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">
+              <label
+                htmlFor="connect-port"
+                className="block text-xs font-medium text-zinc-300 mb-1"
+              >
                 {t("connect.port")}
               </label>
               <input
+                id="connect-port"
                 type="number"
+                min={1}
+                max={65535}
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
                 placeholder="5555"
@@ -133,8 +150,7 @@ export const ConnectView: React.FC = () => {
           </form>
         </div>
 
-        {/* Connected Devices List */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-xs space-y-3 flex flex-col justify-between">
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3 flex flex-col justify-between">
           <div>
             <h3 className="text-xs font-semibold text-zinc-200 mb-2.5">
               {t("connect.status")}
@@ -150,21 +166,27 @@ export const ConnectView: React.FC = () => {
                     key={d.serial}
                     className="flex items-center justify-between p-2.5 rounded-lg bg-zinc-950/60 border border-zinc-800"
                   >
-                    <div>
-                      <div className="text-xs font-medium text-zinc-200">
+                    <div className="min-w-0 pr-2">
+                      <div className="text-xs font-medium text-zinc-200 truncate">
                         {d.model || d.serial}
                       </div>
-                      <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
+                      <div className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate">
                         {d.serial} ({d.state})
                       </div>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() => disconnect(d.ip || d.serial, d.port)}
-                    >
-                      {t("connect.disconnectBtn")}
-                    </Button>
+                    {d.is_wireless ? (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => disconnect(d.ip || d.serial, d.port)}
+                      >
+                        {t("connect.disconnectBtn")}
+                      </Button>
+                    ) : (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700 shrink-0">
+                        USB
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -172,13 +194,13 @@ export const ConnectView: React.FC = () => {
           </div>
 
           <div className="p-2.5 bg-zinc-950/60 border border-zinc-800/80 rounded-lg text-[11px] text-zinc-400">
-            <strong>Tip:</strong> Ensure your watch and PC are on the same Wi-Fi network and "Debugging over Wi-Fi" is enabled in Developer Options.
+            <strong>Tip:</strong> Ensure your watch and PC are on the same Wi-Fi network and
+            &quot;Debugging over Wi-Fi&quot; is enabled in Developer Options.
           </div>
         </div>
       </div>
 
-      {/* History Section */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-xs">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
             <History className="w-3.5 h-3.5 text-zinc-400" />
@@ -189,11 +211,7 @@ export const ConnectView: React.FC = () => {
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => {
-                if (window.confirm(t("connect.confirmClearHistory"))) {
-                  clearHistory();
-                }
-              }}
+              onClick={() => setConfirmClearOpen(true)}
               leftIcon={<Trash2 className="w-3 h-3 text-red-400" />}
             >
               {t("connect.clearHistory")}
@@ -207,13 +225,13 @@ export const ConnectView: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {history.map((item, idx) => (
+            {history.map((item) => (
               <div
-                key={idx}
+                key={`${item.ip}:${item.port}`}
                 className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800/80 flex items-center justify-between hover:border-zinc-700 transition-colors"
               >
-                <div>
-                  <div className="text-xs font-medium text-zinc-200">
+                <div className="min-w-0 pr-2">
+                  <div className="text-xs font-medium text-zinc-200 truncate">
                     {item.model || "WearOS Device"}
                   </div>
                   <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
@@ -224,7 +242,7 @@ export const ConnectView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 shrink-0">
                   <Button
                     size="sm"
                     variant="secondary"
@@ -238,9 +256,11 @@ export const ConnectView: React.FC = () => {
                     {t("connect.quickConnect")}
                   </Button>
                   <button
+                    type="button"
                     onClick={() => deleteHistoryEntry(item.ip, item.port)}
                     className="p-1.5 rounded text-zinc-500 hover:text-red-400 hover:bg-zinc-800 transition-colors"
                     title={t("connect.forget")}
+                    aria-label={t("connect.forget")}
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -251,7 +271,6 @@ export const ConnectView: React.FC = () => {
         )}
       </div>
 
-      {/* Wireless Pairing Modal */}
       <Modal
         isOpen={isPairModalOpen}
         onClose={() => setIsPairModalOpen(false)}
@@ -260,10 +279,14 @@ export const ConnectView: React.FC = () => {
       >
         <form onSubmit={handlePair} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">
+            <label
+              htmlFor="pair-ip"
+              className="block text-xs font-medium text-zinc-300 mb-1"
+            >
               {t("connect.ipAddress")}
             </label>
             <input
+              id="pair-ip"
               type="text"
               value={pairIp}
               onChange={(e) => setPairIp(e.target.value)}
@@ -274,11 +297,17 @@ export const ConnectView: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">
+              <label
+                htmlFor="pair-port"
+                className="block text-xs font-medium text-zinc-300 mb-1"
+              >
                 {t("connect.pairPort")}
               </label>
               <input
+                id="pair-port"
                 type="number"
+                min={1}
+                max={65535}
                 value={pairPort}
                 onChange={(e) => setPairPort(e.target.value)}
                 placeholder="38367"
@@ -287,13 +316,18 @@ export const ConnectView: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1">
+              <label
+                htmlFor="pair-code"
+                className="block text-xs font-medium text-zinc-300 mb-1"
+              >
                 {t("connect.pairCode")}
               </label>
               <input
+                id="pair-code"
                 type="text"
+                inputMode="numeric"
                 value={pairCode}
-                onChange={(e) => setPairCode(e.target.value)}
+                onChange={(e) => setPairCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="123456"
                 maxLength={6}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-100 font-mono focus:outline-none focus:ring-1 focus:ring-zinc-400"
@@ -315,6 +349,30 @@ export const ConnectView: React.FC = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={confirmClearOpen}
+        onClose={() => setConfirmClearOpen(false)}
+        title={t("connect.clearHistory")}
+      >
+        <div className="space-y-3.5">
+          <p className="text-xs text-zinc-300">{t("connect.confirmClearHistory")}</p>
+          <div className="flex justify-end gap-2.5 pt-1">
+            <Button variant="secondary" onClick={() => setConfirmClearOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                await clearHistory();
+                setConfirmClearOpen(false);
+              }}
+            >
+              {t("connect.clearHistory")}
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

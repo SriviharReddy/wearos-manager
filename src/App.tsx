@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
 import { StatusBar } from "@/components/layout/StatusBar";
 import { LogDrawer } from "@/components/common/LogDrawer";
+import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 
 // Views
 import { DashboardView } from "@/views/DashboardView";
@@ -24,13 +25,15 @@ export const App: React.FC = () => {
     refreshDevices();
     loadHistory();
 
-    // Auto-poll devices periodically
+    // Auto-poll devices periodically (pause when hidden; refreshDevices guards overlap)
     const interval = setInterval(() => {
-      refreshDevices();
+      if (!document.hidden) {
+        refreshDevices();
+      }
     }, 5000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [refreshDevices, loadHistory]);
 
   const renderView = () => {
     switch (currentView) {
@@ -61,14 +64,12 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100 font-sans">
-      {/* Sidebar Navigation */}
       <Sidebar />
 
-      {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <Header />
         <main className="flex-1 overflow-hidden flex flex-col bg-zinc-950/70">
-          {renderView()}
+          <ErrorBoundary resetKey={currentView}>{renderView()}</ErrorBoundary>
         </main>
         <LogDrawer />
         <StatusBar />

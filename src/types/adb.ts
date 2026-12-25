@@ -39,8 +39,6 @@ export interface PackageInfo {
   is_system: boolean;
   is_enabled: boolean;
   is_play_store: boolean;
-  version_name?: string;
-  version_code?: string;
 }
 
 export interface BundledApk {
@@ -65,6 +63,7 @@ export interface FileEntry {
   name: string;
   path: string;
   is_dir: boolean;
+  is_symlink: boolean;
   size_bytes: number;
   permissions: string;
   modified: string;

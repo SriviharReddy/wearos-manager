@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { generateId } from "@/utils/format";
 
 export interface LogEntry {
   id: string;
@@ -32,13 +33,13 @@ export const useLogStore = create<LogStore>((set) => ({
       logs: [
         ...state.logs,
         {
-          id: Math.random().toString(36).substring(2, 9),
+          id: generateId(),
           timestamp: new Date().toLocaleTimeString(),
           level,
           command,
           message,
         },
-      ].slice(-200), // Keep last 200 logs
+      ].slice(-200),
     })),
   clearLogs: () => set({ logs: [] }),
   toggleOpen: () => set((state) => ({ isOpen: !state.isOpen })),

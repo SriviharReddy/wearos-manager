@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDeviceStore } from "@/store/useDeviceStore";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/common/Button";
 import { Modal } from "@/components/common/Modal";
+import { formatBytes } from "@/utils/format";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useLogStore } from "@/store/useLogStore";
@@ -22,6 +23,11 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 
+function joinPath(base: string, segment: string): string {
+  const cleanBase = base.replace(/\/+$/, "");
+  return `${cleanBase}/${segment}`;
+}
+
 export const FilesView: React.FC = () => {
   const { t } = useTranslation();
   const activeSerial = useDeviceStore((s) => s.activeSerial);
@@ -29,32 +35,46 @@ export const FilesView: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>("/sdcard");
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [newFolderOpen, setNewFolderOpen] = useState<boolean>(false);
   const [newFolderName, setNewFolderName] = useState<string>("");
   const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null);
+  const requestIdRef = useRef(0);
+
+  const loadFiles = useCallback(
+    async (path: string) => {
+      if (!activeSerial) {
+        setFiles([]);
+        return;
+      }
+      const reqId = ++requestIdRef.current;
+      setIsLoading(true);
+      try {
+        const res = await invoke<FileEntry[]>("fetch_remote_files", {
+          serial: activeSerial,
+          path,
+        });
+        if (reqId === requestIdRef.current) {
+          setFiles(res);
+        }
+      } catch (err: unknown) {
+        if (reqId === requestIdRef.current) {
+          const msg = err instanceof Error ? err.message : String(err);
+          useLogStore.getState().addLog("error", `Failed to list files: ${msg}`);
+          setFiles([]);
+        }
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [activeSerial]
+  );
 
   useEffect(() => {
-    if (activeSerial) {
-      loadFiles(currentPath);
-    }
-  }, [activeSerial, currentPath]);
-
-  const loadFiles = async (path: string) => {
-    if (!activeSerial) return;
-    setIsLoading(true);
-    try {
-      const res = await invoke<FileEntry[]>("fetch_remote_files", {
-        serial: activeSerial,
-        path,
-      });
-      setFiles(res);
-      setIsLoading(false);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      useLogStore.getState().addLog("error", `Failed to list files: ${msg}`);
-      setIsLoading(false);
-    }
-  };
+    loadFiles(currentPath);
+  }, [currentPath, loadFiles]);
 
   const handleNavigate = (path: string) => {
     setCurrentPath(path);
@@ -74,9 +94,11 @@ export const FilesView: React.FC = () => {
       const selected = await open({ multiple: false });
       if (selected && typeof selected === "string") {
         const fileName = selected.split(/[/\\]/).pop() || "uploaded_file";
-        const remoteDest = `${currentPath}/${fileName}`;
+        const remoteDest = joinPath(currentPath, fileName);
 
-        useLogStore.getState().addLog("info", `Uploading ${fileName} to ${remoteDest}...`, "adb push");
+        useLogStore
+          .getState()
+          .addLog("info", `Uploading ${fileName} to ${remoteDest}...`, "adb push");
         await invoke("upload_file_to_watch", {
           serial: activeSerial,
           localPath: selected,
@@ -95,12 +117,11 @@ export const FilesView: React.FC = () => {
   const handleDownloadFile = async (entry: FileEntry) => {
     if (!activeSerial) return;
     try {
-      const dest = await save({
-        defaultPath: entry.name,
-      });
-
+      const dest = await save({ defaultPath: entry.name });
       if (dest) {
-        useLogStore.getState().addLog("info", `Downloading ${entry.path} to ${dest}...`, "adb pull");
+        useLogStore
+          .getState()
+          .addLog("info", `Downloading ${entry.path} to ${dest}...`, "adb pull");
         await invoke("download_file_from_watch", {
           serial: activeSerial,
           remotePath: entry.path,
@@ -116,7 +137,8 @@ export const FilesView: React.FC = () => {
   };
 
   const handleDelete = async () => {
-    if (!activeSerial || !deleteTarget) return;
+    if (!activeSerial || !deleteTarget || isDeleting) return;
+    setIsDeleting(true);
     try {
       await invoke("remove_remote_file", {
         serial: activeSerial,
@@ -128,14 +150,21 @@ export const FilesView: React.FC = () => {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       useLogStore.getState().addLog("error", `Delete failed: ${msg}`);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeSerial || !newFolderName.trim()) return;
+    const name = newFolderName.trim();
+    if (!activeSerial || !name) return;
+    if (name.includes("/") || name === "." || name === "..") {
+      useLogStore.getState().addLog("error", "Folder name cannot contain '/' or be '.' / '..'.");
+      return;
+    }
 
-    const newPath = `${currentPath}/${newFolderName.trim()}`;
+    const newPath = joinPath(currentPath, name);
     try {
       await invoke("create_remote_folder", {
         serial: activeSerial,
@@ -154,16 +183,13 @@ export const FilesView: React.FC = () => {
   const pathParts = currentPath.split("/").filter(Boolean);
 
   return (
-    <div className="flex-1 overflow-y-auto p-5 space-y-4 flex flex-col">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="flex-1 overflow-hidden p-5 space-y-4 flex flex-col">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
         <div>
           <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
             {t("files.title")}
           </h2>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            {t("files.description")}
-          </p>
+          <p className="text-xs text-zinc-400 mt-0.5">{t("files.description")}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -189,9 +215,9 @@ export const FilesView: React.FC = () => {
         </div>
       </div>
 
-      {/* Quick Location Shortcuts */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+      <div className="flex items-center gap-2 overflow-x-auto pb-0.5 shrink-0">
         <button
+          type="button"
           onClick={() => handleNavigate("/sdcard")}
           className="px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 hover:text-white hover:border-zinc-700 flex items-center gap-1.5 shrink-0 transition-colors"
         >
@@ -200,6 +226,7 @@ export const FilesView: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => handleNavigate("/sdcard/Download")}
           className="px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 hover:text-white hover:border-zinc-700 flex items-center gap-1.5 shrink-0 transition-colors"
         >
@@ -208,6 +235,7 @@ export const FilesView: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => handleNavigate("/sdcard/Pictures")}
           className="px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 hover:text-white hover:border-zinc-700 flex items-center gap-1.5 shrink-0 transition-colors"
         >
@@ -216,6 +244,7 @@ export const FilesView: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => handleNavigate("/sdcard/Music")}
           className="px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 hover:text-white hover:border-zinc-700 flex items-center gap-1.5 shrink-0 transition-colors"
         >
@@ -224,14 +253,15 @@ export const FilesView: React.FC = () => {
         </button>
       </div>
 
-      {/* Navigation Breadcrumb Bar */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 flex items-center justify-between">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1 text-xs font-mono overflow-x-auto">
           <button
+            type="button"
             onClick={handleGoUp}
             disabled={currentPath === "/sdcard"}
             className="p-1 rounded hover:bg-zinc-800 disabled:opacity-40 text-zinc-400"
             title="Up one folder"
+            aria-label="Up one folder"
           >
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
@@ -240,8 +270,9 @@ export const FilesView: React.FC = () => {
           {pathParts.map((part, idx) => {
             const pathUpToHere = "/" + pathParts.slice(0, idx + 1).join("/");
             return (
-              <React.Fragment key={idx}>
+              <React.Fragment key={pathUpToHere}>
                 <button
+                  type="button"
                   onClick={() => handleNavigate(pathUpToHere)}
                   className="hover:text-zinc-100 text-zinc-400 px-1 py-0.5 rounded transition-colors"
                 >
@@ -254,16 +285,17 @@ export const FilesView: React.FC = () => {
         </div>
 
         <button
+          type="button"
           onClick={() => loadFiles(currentPath)}
           className="p-1 rounded text-zinc-400 hover:text-zinc-200"
           title={t("files.refreshBtn")}
+          aria-label={t("files.refreshBtn")}
         >
           <RefreshCw className={clsx("w-3.5 h-3.5", isLoading && "animate-spin")} />
         </button>
       </div>
 
-      {/* Files Table / List */}
-      <div className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden shadow-xs flex flex-col">
+      <div className="flex-1 min-h-0 bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden shadow-sm flex flex-col">
         <div className="flex-1 overflow-y-auto">
           {files.length === 0 ? (
             <div className="text-xs text-zinc-500 italic py-16 text-center">
@@ -274,14 +306,14 @@ export const FilesView: React.FC = () => {
               {files.map((file) => (
                 <div
                   key={file.path}
-                  onDoubleClick={() => file.is_dir && handleNavigate(file.path)}
-                  className="flex items-center justify-between px-3.5 py-2.5 hover:bg-zinc-800/40 transition-colors select-none group"
+                  className="flex items-center justify-between px-3.5 py-2.5 hover:bg-zinc-800/40 transition-colors group"
                 >
-                  <div
+                  <button
+                    type="button"
                     onClick={() => file.is_dir && handleNavigate(file.path)}
                     className={clsx(
-                      "flex items-center gap-2.5 flex-1 min-w-0",
-                      file.is_dir && "cursor-pointer"
+                      "flex items-center gap-2.5 flex-1 min-w-0 text-left",
+                      file.is_dir ? "cursor-pointer" : "cursor-default"
                     )}
                   >
                     {file.is_dir ? (
@@ -296,28 +328,30 @@ export const FilesView: React.FC = () => {
                       </span>
                       <div className="flex items-center gap-2.5 text-[10px] text-zinc-500 font-mono mt-0.5">
                         <span>{file.permissions}</span>
-                        {!file.is_dir && (
-                          <span>{(file.size_bytes / 1024).toFixed(1)} KB</span>
-                        )}
+                        {!file.is_dir && <span>{formatBytes(file.size_bytes)}</span>}
                         <span>{file.modified}</span>
                       </div>
                     </div>
-                  </div>
+                  </button>
 
-                  <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100">
+                  <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 shrink-0">
                     {!file.is_dir && (
                       <button
+                        type="button"
                         onClick={() => handleDownloadFile(file)}
                         className="p-1.5 rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
                         title={t("files.download")}
+                        aria-label={`${t("files.download")} ${file.name}`}
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={() => setDeleteTarget(file)}
                       className="p-1.5 rounded text-zinc-400 hover:text-red-400 hover:bg-zinc-800"
                       title={t("files.delete")}
+                      aria-label={`${t("files.delete")} ${file.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -329,7 +363,6 @@ export const FilesView: React.FC = () => {
         </div>
       </div>
 
-      {/* Create Folder Modal */}
       <Modal
         isOpen={newFolderOpen}
         onClose={() => setNewFolderOpen(false)}
@@ -337,10 +370,14 @@ export const FilesView: React.FC = () => {
       >
         <form onSubmit={handleCreateFolder} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-medium text-zinc-300 mb-1">
+            <label
+              htmlFor="new-folder-name"
+              className="block text-xs font-medium text-zinc-300 mb-1"
+            >
               Folder Name
             </label>
             <input
+              id="new-folder-name"
               type="text"
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
@@ -351,11 +388,7 @@ export const FilesView: React.FC = () => {
             />
           </div>
           <div className="flex justify-end gap-2.5 pt-1">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setNewFolderOpen(false)}
-            >
+            <Button type="button" variant="secondary" onClick={() => setNewFolderOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" variant="primary">
@@ -365,7 +398,6 @@ export const FilesView: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
       <Modal
         isOpen={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
@@ -376,13 +408,10 @@ export const FilesView: React.FC = () => {
             {t("files.confirmDelete", { name: deleteTarget?.name })}
           </p>
           <div className="flex justify-end gap-2.5 pt-1">
-            <Button
-              variant="secondary"
-              onClick={() => setDeleteTarget(null)}
-            >
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
               Cancel
             </Button>
-            <Button variant="danger" onClick={handleDelete}>
+            <Button variant="danger" isLoading={isDeleting} onClick={handleDelete}>
               Delete
             </Button>
           </div>

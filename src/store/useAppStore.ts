@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { PackageInfo, BundledApk, BackupMetadata } from "@/types/adb";
 import { useDeviceStore } from "./useDeviceStore";
 import { useLogStore } from "./useLogStore";
+import { generateId } from "@/utils/format";
 
 export interface SideloadQueueItem {
   id: string;
@@ -15,17 +16,22 @@ export interface SideloadQueueItem {
 
 interface AppStore {
   packages: PackageInfo[];
+  packagesSerial: string | null;
   bundledApks: BundledApk[];
   backups: BackupMetadata[];
   sideloadQueue: SideloadQueueItem[];
+  grantPermissionsOnInstall: boolean;
   activeFilter: string;
   searchTerm: string;
   isLoadingPackages: boolean;
   isLoadingBackups: boolean;
   isPerformingBackup: boolean;
+  isInstallingQueue: boolean;
 
   setFilter: (filter: string) => void;
   setSearchTerm: (term: string) => void;
+  setGrantPermissionsOnInstall: (grant: boolean) => void;
+  clearPackages: () => void;
   fetchPackages: () => Promise<void>;
   fetchBundledApks: () => Promise<void>;
   fetchBackups: () => Promise<void>;
@@ -35,24 +41,31 @@ interface AppStore {
   installQueueItem: (id: string) => Promise<boolean>;
   installAllQueue: () => Promise<void>;
   installBundledApk: (apkPath: string) => Promise<boolean>;
-  uninstallPackage: (packageName: string) => Promise<boolean>;
+  uninstallPackage: (packageName: string, keepData?: boolean) => Promise<boolean>;
   togglePackageEnabled: (packageName: string, currentEnabled: boolean) => Promise<boolean>;
   clearPackageData: (packageName: string) => Promise<boolean>;
+  forceStopPackage: (packageName: string) => Promise<boolean>;
   launchPackage: (packageName: string) => Promise<boolean>;
   createBackup: (selectedPackages?: string[]) => Promise<boolean>;
+  deleteBackup: (backupFolder: string) => Promise<boolean>;
   restoreBackup: (backupFolder: string, selectedPackages?: string[]) => Promise<boolean>;
 }
 
+let packagesRequestId = 0;
+
 export const useAppStore = create<AppStore>((set, get) => ({
   packages: [],
+  packagesSerial: null,
   bundledApks: [],
   backups: [],
   sideloadQueue: [],
+  grantPermissionsOnInstall: false,
   activeFilter: "user",
   searchTerm: "",
   isLoadingPackages: false,
   isLoadingBackups: false,
   isPerformingBackup: false,
+  isInstallingQueue: false,
 
   setFilter: (filter) => {
     set({ activeFilter: filter });
@@ -60,23 +73,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   setSearchTerm: (term) => set({ searchTerm: term }),
+  setGrantPermissionsOnInstall: (grant) => set({ grantPermissionsOnInstall: grant }),
+  clearPackages: () => set({ packages: [], packagesSerial: null }),
 
   fetchPackages: async () => {
     const serial = useDeviceStore.getState().activeSerial;
-    if (!serial) return;
+    if (!serial) {
+      set({ packages: [], packagesSerial: null, isLoadingPackages: false });
+      return;
+    }
 
-    set({ isLoadingPackages: true });
+    const reqId = ++packagesRequestId;
+    const filter = get().activeFilter;
+    const switchingDevice = get().packagesSerial !== serial;
+    set({
+      isLoadingPackages: true,
+      ...(switchingDevice ? { packages: [], packagesSerial: serial } : {}),
+    });
+
     try {
-      const filter = get().activeFilter;
       const packages = await invoke<PackageInfo[]>("fetch_packages", {
         serial,
         filter,
       });
-      set({ packages, isLoadingPackages: false });
+      if (reqId === packagesRequestId && useDeviceStore.getState().activeSerial === serial) {
+        set({ packages, packagesSerial: serial, isLoadingPackages: false });
+      }
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      useLogStore.getState().addLog("error", `Failed to load packages: ${errMsg}`);
-      set({ isLoadingPackages: false });
+      if (reqId === packagesRequestId) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        useLogStore.getState().addLog("error", `Failed to load packages: ${errMsg}`);
+        set({ isLoadingPackages: false });
+      }
     }
   },
 
@@ -85,7 +113,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const bundledApks = await invoke<BundledApk[]>("fetch_bundled_apks");
       set({ bundledApks });
     } catch (err: unknown) {
-      console.error("Failed to load bundled APKs:", err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      useLogStore.getState().addLog("warn", `Failed to load bundled APKs: ${errMsg}`);
     }
   },
 
@@ -103,7 +132,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   addToSideloadQueue: (files) => {
     const newItems: SideloadQueueItem[] = files.map((f) => ({
-      id: Math.random().toString(36).substring(2, 9),
+      id: generateId(),
       name: f.name,
       filePath: f.path,
       sizeBytes: f.size,
@@ -127,20 +156,30 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (!serial) return false;
 
     const item = get().sideloadQueue.find((i) => i.id === id);
-    if (!item) return false;
+    if (!item || item.status === "installing") return false;
+
+    const grantPermissions = get().grantPermissionsOnInstall;
 
     set((state) => ({
       sideloadQueue: state.sideloadQueue.map((i) =>
-        i.id === id ? { ...i, status: "installing" } : i
+        i.id === id ? { ...i, status: "installing", errorMessage: undefined } : i
       ),
     }));
 
     useLogStore
       .getState()
-      .addLog("info", `Installing APK: ${item.name}...`, `adb install -r -g "${item.filePath}"`);
+      .addLog(
+        "info",
+        `Installing APK: ${item.name}...`,
+        `adb install -r${grantPermissions ? " -g" : ""} "${item.filePath}"`
+      );
 
     try {
-      await invoke("sideload_apk", { serial, apkPath: item.filePath });
+      await invoke("sideload_apk", {
+        serial,
+        apkPath: item.filePath,
+        grantPermissions,
+      });
       useLogStore.getState().addLog("success", `Successfully installed ${item.name}`);
 
       set((state) => ({
@@ -164,19 +203,28 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   installAllQueue: async () => {
-    const queue = get().sideloadQueue.filter((i) => i.status === "pending" || i.status === "error");
-    for (const item of queue) {
-      await get().installQueueItem(item.id);
+    if (get().isInstallingQueue) return;
+    set({ isInstallingQueue: true });
+    try {
+      const queue = get().sideloadQueue.filter(
+        (i) => i.status === "pending" || i.status === "error"
+      );
+      for (const item of queue) {
+        await get().installQueueItem(item.id);
+      }
+    } finally {
+      set({ isInstallingQueue: false });
     }
   },
 
   installBundledApk: async (apkPath) => {
     const serial = useDeviceStore.getState().activeSerial;
     if (!serial) return false;
+    const grantPermissions = get().grantPermissionsOnInstall;
 
     useLogStore.getState().addLog("info", `Installing companion APK: ${apkPath}...`, "adb install");
     try {
-      await invoke("sideload_apk", { serial, apkPath });
+      await invoke("sideload_apk", { serial, apkPath, grantPermissions });
       useLogStore.getState().addLog("success", `Installed companion APK: ${apkPath}`);
       get().fetchPackages();
       return true;
@@ -187,19 +235,23 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
-  uninstallPackage: async (packageName) => {
+  uninstallPackage: async (packageName, keepData = false) => {
     const serial = useDeviceStore.getState().activeSerial;
     if (!serial) return false;
 
     useLogStore
       .getState()
-      .addLog("info", `Uninstalling package ${packageName}...`, `adb uninstall ${packageName}`);
+      .addLog(
+        "info",
+        `Uninstalling package ${packageName}...`,
+        `pm uninstall ${keepData ? "-k " : ""}--user 0 ${packageName}`
+      );
 
     try {
       await invoke("uninstall_app", {
         serial,
         packageName,
-        keepData: false,
+        keepData,
       });
       useLogStore.getState().addLog("success", `Uninstalled ${packageName}`);
       get().fetchPackages();
@@ -247,6 +299,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
+  forceStopPackage: async (packageName) => {
+    const serial = useDeviceStore.getState().activeSerial;
+    if (!serial) return false;
+
+    try {
+      await invoke("force_stop_app", { serial, packageName });
+      useLogStore.getState().addLog("info", `Force stopped ${packageName}`);
+      return true;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      useLogStore.getState().addLog("error", `Force stop failed for ${packageName}: ${errMsg}`);
+      return false;
+    }
+  },
+
   launchPackage: async (packageName) => {
     const serial = useDeviceStore.getState().activeSerial;
     if (!serial) return false;
@@ -272,12 +339,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
     try {
       const metadata = await invoke<BackupMetadata>("create_backup", {
         serial,
-        targetPackages: selectedPackages,
+        targetPackages: selectedPackages ?? null,
         outputDir: null,
       });
       useLogStore
         .getState()
-        .addLog("success", `Backup completed! ${metadata.app_count} apps saved to ${metadata.folder_name}`);
+        .addLog(
+          "success",
+          `Backup completed! ${metadata.app_count} apps saved to ${metadata.folder_name}`
+        );
       set({ isPerformingBackup: false });
       get().fetchBackups();
       return true;
@@ -285,6 +355,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const errMsg = err instanceof Error ? err.message : String(err);
       useLogStore.getState().addLog("error", `Backup failed: ${errMsg}`);
       set({ isPerformingBackup: false });
+      return false;
+    }
+  },
+
+  deleteBackup: async (backupFolder) => {
+    try {
+      await invoke("delete_backup_snapshot", { backupFolder });
+      useLogStore.getState().addLog("info", `Deleted backup snapshot: ${backupFolder}`);
+      await get().fetchBackups();
+      return true;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      useLogStore.getState().addLog("error", `Failed to delete backup: ${errMsg}`);
       return false;
     }
   },
@@ -299,7 +382,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       const restored = await invoke<string[]>("restore_backup_snapshot", {
         serial,
         backupFolder,
-        selectedPackages,
+        selectedPackages: selectedPackages ?? null,
       });
       useLogStore
         .getState()

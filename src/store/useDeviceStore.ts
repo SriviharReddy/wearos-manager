@@ -7,11 +7,12 @@ interface DeviceStore {
   devices: AdbDevice[];
   activeSerial: string | null;
   deviceInfo: DeviceInfo | null;
+  deviceInfoError: string | null;
+  isLoadingInfo: boolean;
+  isRefreshing: boolean;
   history: DeviceHistoryRecord[];
   currentView: ViewType;
-  isLoading: boolean;
   isConnecting: boolean;
-  statusMessage: string | null;
 
   setCurrentView: (view: ViewType) => void;
   setActiveSerial: (serial: string | null) => void;
@@ -26,43 +27,72 @@ interface DeviceStore {
   restartAdb: () => Promise<void>;
 }
 
+let refreshInFlight = false;
+let infoRequestId = 0;
+
+function formatTargetSerial(ip: string, port: number): string {
+  const trimmed = ip.trim();
+  return trimmed.includes(":") && !trimmed.startsWith("[")
+    ? `[${trimmed}]:${port}`
+    : `${trimmed}:${port}`;
+}
+
 export const useDeviceStore = create<DeviceStore>((set, get) => ({
   devices: [],
   activeSerial: null,
   deviceInfo: null,
+  deviceInfoError: null,
+  isLoadingInfo: false,
+  isRefreshing: false,
   history: [],
   currentView: "dashboard",
-  isLoading: false,
   isConnecting: false,
-  statusMessage: null,
 
   setCurrentView: (view) => set({ currentView: view }),
+
   setActiveSerial: (serial) => {
-    set({ activeSerial: serial });
+    const prev = get().activeSerial;
+    if (prev !== serial) {
+      set({ activeSerial: serial, deviceInfo: null, deviceInfoError: null });
+    }
     if (serial) {
-      get().refreshDeviceInfo();
-    } else {
-      set({ deviceInfo: null });
+      const target = get().devices.find((d) => d.serial === serial);
+      if (target && target.state === "device") {
+        get().refreshDeviceInfo();
+      }
     }
   },
 
   refreshDevices: async () => {
+    if (refreshInFlight) return;
+    refreshInFlight = true;
+    set({ isRefreshing: true });
+
     try {
       const devices = await invoke<AdbDevice[]>("list_devices");
+      const current = get().activeSerial;
+      const currentDevice = devices.find((d) => d.serial === current);
+
       set({ devices });
 
-      const current = get().activeSerial;
-      const exists = devices.some((d) => d.serial === current);
-
-      if (!exists && devices.length > 0) {
-        // Auto-select first available device
-        get().setActiveSerial(devices[0].serial);
-      } else if (devices.length === 0) {
-        set({ activeSerial: null, deviceInfo: null });
+      if (devices.length === 0) {
+        if (current !== null || get().deviceInfo !== null) {
+          set({ activeSerial: null, deviceInfo: null, deviceInfoError: null });
+        }
+      } else if (!currentDevice) {
+        const ready = devices.find((d) => d.state === "device") ?? devices[0];
+        get().setActiveSerial(ready.serial);
+      } else if (currentDevice.state === "device" && !get().deviceInfo && !get().isLoadingInfo) {
+        get().refreshDeviceInfo();
+      } else if (currentDevice.state !== "device" && get().deviceInfo) {
+        set({ deviceInfo: null });
       }
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
       useLogStore.getState().addLog("error", `Failed to list devices: ${errMsg}`);
+    } finally {
+      refreshInFlight = false;
+      set({ isRefreshing: false });
     }
   },
 
@@ -70,12 +100,25 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
     const serial = get().activeSerial;
     if (!serial) return;
 
+    const target = get().devices.find((d) => d.serial === serial);
+    if (target && target.state !== "device") {
+      set({ deviceInfo: null, isLoadingInfo: false });
+      return;
+    }
+
+    const reqId = ++infoRequestId;
+    set({ isLoadingInfo: true, deviceInfoError: null });
     try {
       const info = await invoke<DeviceInfo>("fetch_device_info", { serial });
-      set({ deviceInfo: info });
+      if (reqId === infoRequestId && get().activeSerial === serial) {
+        set({ deviceInfo: info, isLoadingInfo: false, deviceInfoError: null });
+      }
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      useLogStore.getState().addLog("warn", `Could not fetch device info: ${errMsg}`);
+      if (reqId === infoRequestId && get().activeSerial === serial) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        set({ isLoadingInfo: false, deviceInfoError: errMsg });
+        useLogStore.getState().addLog("warn", `Could not fetch device info: ${errMsg}`);
+      }
     }
   },
 
@@ -86,6 +129,11 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
       const res = await invoke<string>("connect_device", { ip, port });
       useLogStore.getState().addLog("success", res);
       await get().refreshDevices();
+      const targetSerial = formatTargetSerial(ip, port);
+      const match = get().devices.find((d) => d.serial === targetSerial);
+      if (match) {
+        get().setActiveSerial(match.serial);
+      }
       await get().loadHistory();
       set({ isConnecting: false });
       return true;
@@ -111,7 +159,7 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
 
   pair: async (ip: string, port: number, code: string) => {
     set({ isConnecting: true });
-    useLogStore.getState().addLog("info", `Pairing with ${ip}:${port} (code: ${code})...`, "adb pair");
+    useLogStore.getState().addLog("info", `Pairing with ${ip}:${port}...`, "adb pair");
     try {
       const res = await invoke<string>("pair_device", { ip, port, code });
       useLogStore.getState().addLog("success", res);
@@ -130,7 +178,8 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
       const history = await invoke<DeviceHistoryRecord[]>("fetch_history");
       set({ history });
     } catch (err: unknown) {
-      console.error("Failed to load history:", err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      useLogStore.getState().addLog("warn", `Failed to load history: ${errMsg}`);
     }
   },
 
@@ -152,12 +201,15 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
         history: state.history.filter((h) => !(h.ip === ip && h.port === port)),
       }));
     } catch (err: unknown) {
-      console.error("Failed to delete history item:", err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      useLogStore.getState().addLog("error", `Failed to delete history entry: ${errMsg}`);
     }
   },
 
   restartAdb: async () => {
-    useLogStore.getState().addLog("info", "Restarting ADB daemon...", "adb kill-server && adb start-server");
+    useLogStore
+      .getState()
+      .addLog("info", "Restarting ADB daemon...", "adb kill-server && adb start-server");
     try {
       await invoke("restart_adb");
       useLogStore.getState().addLog("success", "ADB daemon restarted.");
