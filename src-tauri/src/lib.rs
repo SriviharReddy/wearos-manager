@@ -1,19 +1,14 @@
 mod adb;
 mod commands;
 mod history;
-mod state;
 
 use commands::*;
-use state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_process::init())
-        .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             // Device & Connection
             list_devices,
@@ -40,6 +35,7 @@ pub fn run() {
             // Backup & Restore
             create_backup,
             fetch_backups,
+            delete_backup_snapshot,
             restore_backup_snapshot,
             // Display & System
             fetch_display_settings,
@@ -77,6 +73,7 @@ pub fn run() {
             send_remote_key,
             inject_text,
             capture_screen,
+            save_screenshot_file,
             start_screen_mirror,
             execute_raw_adb,
         ])

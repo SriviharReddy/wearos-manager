@@ -2,10 +2,10 @@ use crate::adb::audio::{
     get_audio_vibration_settings, set_haptic_feedback, set_notification_vibration,
     set_ringtone_vibration, upload_audio_file,
 };
-use crate::adb::backup::{backup_user_apps, list_backups, restore_backup};
+use crate::adb::backup::{backup_user_apps, delete_backup, list_backups, restore_backup};
 use crate::adb::connection::{
-    connect_device as adb_connect, disconnect_device as adb_disconnect, list_devices as adb_list_devices,
-    pair_device as adb_pair, restart_server as adb_restart_server,
+    connect_device as adb_connect, disconnect_device as adb_disconnect,
+    list_devices as adb_list_devices, pair_device as adb_pair, restart_server as adb_restart_server,
 };
 use crate::adb::device_info::{get_battery_info, get_device_info};
 use crate::adb::display::{
@@ -23,13 +23,17 @@ use crate::adb::packages::{
     clear_package, disable_package, enable_package, force_stop_package, install_apk,
     launch_package, list_bundled_apks, list_packages, uninstall_package, BundledApk,
 };
-use crate::adb::remote::{launch_scrcpy, send_keyevent, send_text, take_screenshot};
+use crate::adb::remote::{
+    launch_scrcpy, save_screenshot_to_path, send_keyevent, send_text, take_screenshot,
+};
 use crate::adb::runner::run_adb;
 use crate::adb::{
     AdbDevice, AnimationScales, AudioVibrationSettings, BackupMetadata, BatteryInfo, DeviceInfo,
     DisplaySettings, FileEntry, PackageInfo,
 };
-use crate::history::{clear_all_history, load_history, record_connection, remove_history_record, DeviceHistoryRecord};
+use crate::history::{
+    clear_all_history, load_history, record_connection, remove_history_record, DeviceHistoryRecord,
+};
 use tauri::command;
 
 // ==================== DEVICE & CONNECTION ====================
@@ -42,13 +46,17 @@ pub async fn list_devices() -> Result<Vec<AdbDevice>, String> {
 #[command]
 pub async fn connect_device(ip: String, port: u16) -> Result<String, String> {
     let res = adb_connect(&ip, port).await?;
-    // Fetch device model to record in history
-    let serial = format!("{}:{}", ip, port);
+    let trimmed = ip.trim().to_string();
+    let serial = if trimmed.contains(':') && !trimmed.starts_with('[') {
+        format!("[{}]:{}", trimmed, port)
+    } else {
+        format!("{}:{}", trimmed, port)
+    };
     let model = get_device_info(&serial)
         .await
         .map(|info| info.model)
         .unwrap_or_else(|_| "WearOS Device".to_string());
-    record_connection(&ip, port, &model);
+    let _ = record_connection(&trimmed, port, &model);
     Ok(res)
 }
 
@@ -100,12 +108,20 @@ pub async fn fetch_packages(serial: String, filter: String) -> Result<Vec<Packag
 }
 
 #[command]
-pub async fn sideload_apk(serial: String, apk_path: String) -> Result<String, String> {
-    install_apk(&serial, &apk_path).await
+pub async fn sideload_apk(
+    serial: String,
+    apk_path: String,
+    grant_permissions: Option<bool>,
+) -> Result<String, String> {
+    install_apk(&serial, &apk_path, grant_permissions.unwrap_or(false)).await
 }
 
 #[command]
-pub async fn uninstall_app(serial: String, package_name: String, keep_data: bool) -> Result<String, String> {
+pub async fn uninstall_app(
+    serial: String,
+    package_name: String,
+    keep_data: bool,
+) -> Result<String, String> {
     uninstall_package(&serial, &package_name, keep_data).await
 }
 
@@ -142,7 +158,7 @@ pub fn fetch_bundled_apks() -> Vec<BundledApk> {
 #[command]
 pub fn launch_uad() -> Result<String, String> {
     let uad_path = find_uad_path().ok_or_else(|| {
-        "Universal Android Debloater (uad-ng) executable not found in aux files.".to_string()
+        "Universal Android Debloater (uad-ng) executable not found on this system.".to_string()
     })?;
 
     std::process::Command::new(uad_path)
@@ -166,6 +182,11 @@ pub async fn create_backup(
 #[command]
 pub fn fetch_backups(base_dir: Option<String>) -> Result<Vec<BackupMetadata>, String> {
     list_backups(base_dir)
+}
+
+#[command]
+pub fn delete_backup_snapshot(backup_folder: String) -> Result<(), String> {
+    delete_backup(&backup_folder)
 }
 
 #[command]
@@ -292,7 +313,7 @@ pub async fn trigger_dexopt(
 }
 
 #[command]
-pub async fn trigger_clear_cache(serial: String) -> Result<usize, String> {
+pub async fn trigger_clear_cache(serial: String) -> Result<String, String> {
     clear_all_caches(&serial).await
 }
 
@@ -356,6 +377,11 @@ pub async fn inject_text(serial: String, text: String) -> Result<String, String>
 #[command]
 pub async fn capture_screen(serial: String) -> Result<String, String> {
     take_screenshot(&serial).await
+}
+
+#[command]
+pub fn save_screenshot_file(file_path: String, base64_data: String) -> Result<(), String> {
+    save_screenshot_to_path(&file_path, &base64_data)
 }
 
 #[command]

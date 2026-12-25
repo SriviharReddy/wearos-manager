@@ -1,53 +1,68 @@
-use super::packages::list_packages;
-use super::runner::run_adb_shell;
+use super::runner::{
+    run_adb_shell_args, run_adb_shell_args_with_timeout, run_adb_shell_with_timeout,
+    validate_package_name, LONG_ADB_TIMEOUT_SECS, QUICK_ADB_TIMEOUT_SECS,
+};
 use super::AnimationScales;
 
-/// Retrieves current window and transition animation scales
+/// Retrieves current window and transition animation scales concurrently.
 pub async fn get_animation_scales(serial: &str) -> Result<AnimationScales, String> {
-    let win_str = run_adb_shell(serial, "settings get global window_animation_scale")
-        .await
-        .unwrap_or_default();
-    let trans_str = run_adb_shell(serial, "settings get global transition_animation_scale")
-        .await
-        .unwrap_or_default();
-    let anim_str = run_adb_shell(serial, "settings get global animator_duration_scale")
-        .await
-        .unwrap_or_default();
+    let t = QUICK_ADB_TIMEOUT_SECS;
+    let (win_res, trans_res, anim_res) = tokio::join!(
+        run_adb_shell_with_timeout(serial, "settings get global window_animation_scale", t),
+        run_adb_shell_with_timeout(serial, "settings get global transition_animation_scale", t),
+        run_adb_shell_with_timeout(serial, "settings get global animator_duration_scale", t),
+    );
 
-    let window_animation_scale = win_str.trim().parse::<f32>().unwrap_or(1.0);
-    let transition_animation_scale = trans_str.trim().parse::<f32>().unwrap_or(1.0);
-    let animator_duration_scale = anim_str.trim().parse::<f32>().unwrap_or(1.0);
+    if win_res.is_err() && trans_res.is_err() && anim_res.is_err() {
+        return Err(win_res
+            .err()
+            .or_else(|| trans_res.err())
+            .or_else(|| anim_res.err())
+            .unwrap_or_else(|| "Failed to read animation scales".to_string()));
+    }
+
+    let parse_scale = |res: Result<String, String>| {
+        res.unwrap_or_default()
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(1.0)
+    };
 
     Ok(AnimationScales {
-        window_animation_scale,
-        transition_animation_scale,
-        animator_duration_scale,
+        window_animation_scale: parse_scale(win_res),
+        transition_animation_scale: parse_scale(trans_res),
+        animator_duration_scale: parse_scale(anim_res),
     })
 }
 
 /// Sets animation scale (e.g. 0.5 for 2x faster, 0.0 for instant, 1.0 for default)
 pub async fn set_animation_scales(serial: &str, scale: f32) -> Result<String, String> {
+    if !scale.is_finite() || !(0.0..=10.0).contains(&scale) {
+        return Err("Animation scale must be between 0.0 and 10.0".to_string());
+    }
     let scale_str = format!("{:.2}", scale);
-    let _ = run_adb_shell(
+    run_adb_shell_args(
         serial,
-        &format!("settings put global window_animation_scale {}", scale_str),
+        &["settings", "put", "global", "window_animation_scale", &scale_str],
     )
-    .await;
-    let _ = run_adb_shell(
+    .await?;
+    run_adb_shell_args(
         serial,
-        &format!("settings put global transition_animation_scale {}", scale_str),
+        &["settings", "put", "global", "transition_animation_scale", &scale_str],
     )
-    .await;
-    let _ = run_adb_shell(
+    .await?;
+    run_adb_shell_args(
         serial,
-        &format!("settings put global animator_duration_scale {}", scale_str),
+        &["settings", "put", "global", "animator_duration_scale", &scale_str],
     )
-    .await;
+    .await?;
 
     Ok(format!("Animation scales updated to {}x", scale_str))
 }
 
-/// Executes ART dexopt compilation to optimize CPU and battery performance
+/// Executes ART dexopt compilation to optimize CPU and battery performance (uses extended timeout).
 pub async fn run_dexopt(
     serial: &str,
     mode: &str, // "speed-profile" or "everything"
@@ -55,47 +70,51 @@ pub async fn run_dexopt(
 ) -> Result<String, String> {
     let compile_mode = match mode {
         "everything" => "everything",
-        _ => "speed-profile",
+        "speed-profile" => "speed-profile",
+        other => return Err(format!("Unsupported dexopt mode: '{}'", other)),
     };
 
-    if let Some(pkg) = package {
-        run_adb_shell(
+    if let Some(ref pkg) = package {
+        validate_package_name(pkg)?;
+        run_adb_shell_args_with_timeout(
             serial,
-            &format!("cmd package compile -m {} -f {}", compile_mode, pkg),
+            &["cmd", "package", "compile", "-m", compile_mode, "-f", pkg],
+            LONG_ADB_TIMEOUT_SECS,
         )
         .await
     } else {
-        run_adb_shell(
+        run_adb_shell_args_with_timeout(
             serial,
-            &format!("cmd package compile -m {} -a", compile_mode),
+            &["cmd", "package", "compile", "-m", compile_mode, "-a"],
+            LONG_ADB_TIMEOUT_SECS,
         )
         .await
     }
 }
 
-/// Clears cache across user applications
-pub async fn clear_all_caches(serial: &str) -> Result<usize, String> {
-    let packages = list_packages(serial, "user").await?;
-    let mut cleared_count = 0;
-
-    let _ = run_adb_shell(serial, "pm trim-caches 2048M").await;
-
-    for pkg in packages {
-        let res = run_adb_shell(serial, &format!("pm trim-caches 500M {}", pkg.package_name)).await;
-        if res.is_ok() {
-            cleared_count += 1;
-        }
+/// Trims system/app caches using Android's `pm trim-caches` command.
+pub async fn clear_all_caches(serial: &str) -> Result<String, String> {
+    // Valid Android syntax: `pm trim-caches <DESIRED_FREE_SPACE>` (not per-package).
+    let out = run_adb_shell_args(serial, &["pm", "trim-caches", "999999999999"]).await?;
+    if out.trim().is_empty() {
+        Ok("System and app caches trimmed successfully.".to_string())
+    } else {
+        Ok(out.trim().to_string())
     }
-
-    Ok(cleared_count)
 }
 
 /// Toggles Android adaptive battery optimization
 pub async fn set_adaptive_battery(serial: &str, enabled: bool) -> Result<String, String> {
     let val = if enabled { "1" } else { "0" };
-    run_adb_shell(
+    run_adb_shell_args(
         serial,
-        &format!("settings put global adaptive_battery_management_enabled {}", val),
+        &[
+            "settings",
+            "put",
+            "global",
+            "adaptive_battery_management_enabled",
+            val,
+        ],
     )
     .await
 }
@@ -111,10 +130,11 @@ pub async fn apply_watch_optimizations(serial: &str) -> Result<Vec<String>, Stri
 
     let mut disabled = Vec::new();
     for pkg in &bloat_candidates {
-        let res = run_adb_shell(serial, &format!("pm disable-user --user 0 {}", pkg)).await;
-        if let Ok(out) = res {
-            if out.to_lowercase().contains("disabled") || out.to_lowercase().contains("new state") {
-                disabled.push(pkg.to_string());
+        if let Ok(out) = run_adb_shell_args(serial, &["pm", "disable-user", "--user", "0", pkg]).await
+        {
+            let lower = out.to_lowercase();
+            if lower.contains("disabled") || lower.contains("new state") {
+                disabled.push((*pkg).to_string());
             }
         }
     }

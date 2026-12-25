@@ -1,93 +1,161 @@
-use super::runner::run_adb_shell;
+use super::runner::{run_adb_shell_with_timeout, QUICK_ADB_TIMEOUT_SECS};
 use super::{BatteryInfo, DeviceInfo};
 
-/// Retrieves comprehensive device and hardware information
-pub async fn get_device_info(serial: &str) -> Result<DeviceInfo, String> {
-    let manufacturer = run_adb_shell(serial, "getprop ro.product.manufacturer")
-        .await
-        .unwrap_or_else(|_| "Unknown".to_string())
-        .trim()
-        .to_string();
+/// Extracts the active value from `wm size` or `wm density`, preferring `Override` over `Physical`.
+pub fn parse_wm_value(output: &str, kind: &str) -> Option<String> {
+    let override_prefix = format!("Override {}:", kind);
+    let physical_prefix = format!("Physical {}:", kind);
 
-    let model = run_adb_shell(serial, "getprop ro.product.model")
-        .await
-        .unwrap_or_else(|_| "WearOS Device".to_string())
-        .trim()
-        .to_string();
+    let mut override_val = None;
+    let mut physical_val = None;
 
-    let android_version = run_adb_shell(serial, "getprop ro.build.version.release")
-        .await
-        .unwrap_or_else(|_| "11".to_string())
-        .trim()
-        .to_string();
-
-    let sdk_level = run_adb_shell(serial, "getprop ro.build.version.sdk")
-        .await
-        .unwrap_or_else(|_| "30".to_string())
-        .trim()
-        .to_string();
-
-    let build_number = run_adb_shell(serial, "getprop ro.build.display.id")
-        .await
-        .unwrap_or_else(|_| "Unknown".to_string())
-        .trim()
-        .to_string();
-
-    // Check WearOS version
-    let mut wearos_version = run_adb_shell(serial, "getprop ro.wear.version")
-        .await
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s != "null");
-
-    if wearos_version.is_none() {
-        let sdk_num = sdk_level.parse::<i32>().unwrap_or(30);
-        let mapped = match sdk_num {
-            s if s >= 35 => "Wear OS 6.0",
-            34 => "Wear OS 5.0",
-            33 => "Wear OS 4.0",
-            30 => "Wear OS 3.5",
-            28 => "Wear OS 2.x",
-            s if s <= 27 => "Wear OS 1.x / 2.0",
-            _ => "Wear OS",
-        };
-        wearos_version = Some(mapped.to_string());
-    } else if let Some(ref ver) = wearos_version {
-        if !ver.to_lowercase().starts_with("wear os") {
-            wearos_version = Some(format!("Wear OS {}", ver));
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(&override_prefix) {
+            let v = rest.trim();
+            if !v.is_empty() {
+                override_val = Some(v.to_string());
+            }
+        } else if let Some(rest) = trimmed.strip_prefix(&physical_prefix) {
+            let v = rest.trim();
+            if !v.is_empty() {
+                physical_val = Some(v.to_string());
+            }
         }
     }
 
-    // Resolution & Density
-    let resolution_raw = run_adb_shell(serial, "wm size").await.unwrap_or_default();
-    let resolution = resolution_raw
-        .lines()
-        .find(|l| l.contains("size:"))
-        .map(|l| l.replace("Physical size:", "").replace("Override size:", "").trim().to_string())
-        .unwrap_or_else(|| "454x454".to_string());
+    override_val.or(physical_val)
+}
 
-    let density_raw = run_adb_shell(serial, "wm density").await.unwrap_or_default();
-    let density = density_raw
-        .lines()
-        .find(|l| l.contains("density:"))
-        .map(|l| l.replace("Physical density:", "").replace("Override density:", "").trim().to_string())
-        .unwrap_or_else(|| "320".to_string());
+/// Extracts the source IPv4/IPv6 address immediately following `src` in `ip route` output.
+pub fn parse_ip_route(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let mut iter = line.split_whitespace();
+        while let Some(token) = iter.next() {
+            if token == "src" {
+                if let Some(ip) = iter.next() {
+                    if !ip.is_empty() {
+                        return Some(ip.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
 
-    // Battery
-    let battery = get_battery_info(serial).await.unwrap_or(BatteryInfo {
-        level: 100,
+fn map_wearos_version(sdk_level: &str, prop_value: Option<String>) -> Option<String> {
+    if let Some(ver) = prop_value.filter(|s| !s.is_empty() && s != "null") {
+        if ver.to_lowercase().starts_with("wear os") {
+            return Some(ver);
+        }
+        return Some(format!("Wear OS {}", ver));
+    }
+
+    let sdk_num = sdk_level.parse::<i32>().ok()?;
+    let mapped = match sdk_num {
+        s if s >= 35 => "Wear OS 5.1 / 6.0",
+        34 => "Wear OS 5.0",
+        33 => "Wear OS 4.0",
+        31 | 32 => "Wear OS 3.5+",
+        30 => "Wear OS 3.x",
+        28 => "Wear OS 2.x",
+        s if s <= 27 => "Wear OS 1.x / 2.0",
+        _ => "Wear OS",
+    };
+    Some(mapped.to_string())
+}
+
+/// Retrieves comprehensive device and hardware information concurrently.
+pub async fn get_device_info(serial: &str) -> Result<DeviceInfo, String> {
+    let t = QUICK_ADB_TIMEOUT_SECS;
+    let (
+        manufacturer_res,
+        model_res,
+        android_res,
+        sdk_res,
+        build_res,
+        wear_res,
+        res_raw,
+        den_raw,
+        bat_res,
+        ip_res,
+    ) = tokio::join!(
+        run_adb_shell_with_timeout(serial, "getprop ro.product.manufacturer", t),
+        run_adb_shell_with_timeout(serial, "getprop ro.product.model", t),
+        run_adb_shell_with_timeout(serial, "getprop ro.build.version.release", t),
+        run_adb_shell_with_timeout(serial, "getprop ro.build.version.sdk", t),
+        run_adb_shell_with_timeout(serial, "getprop ro.build.display.id", t),
+        run_adb_shell_with_timeout(serial, "getprop ro.wear.version", t),
+        run_adb_shell_with_timeout(serial, "wm size", t),
+        run_adb_shell_with_timeout(serial, "wm density", t),
+        get_battery_info(serial),
+        run_adb_shell_with_timeout(serial, "ip route", t),
+    );
+
+    // If core identity queries failed, surface the error rather than fabricating fake device info.
+    if manufacturer_res.is_err() && model_res.is_err() && android_res.is_err() {
+        return Err(model_res
+            .err()
+            .or_else(|| manufacturer_res.err())
+            .or_else(|| android_res.err())
+            .unwrap_or_else(|| "Failed to query device information".to_string()));
+    }
+
+    let manufacturer = manufacturer_res
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let model = model_res
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "WearOS Device".to_string());
+
+    let android_version = android_res
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let sdk_level = sdk_res
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let build_number = build_res
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let wearos_version = map_wearos_version(
+        &sdk_level,
+        wear_res.ok().map(|s| s.trim().to_string()),
+    );
+
+    let resolution = res_raw
+        .ok()
+        .and_then(|s| parse_wm_value(&s, "size"))
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let density = den_raw
+        .ok()
+        .and_then(|s| parse_wm_value(&s, "density"))
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let battery = bat_res.unwrap_or(BatteryInfo {
+        level: 0,
         status: "Unknown".to_string(),
-        health: "Good".to_string(),
-        temperature: 25.0,
+        health: "Unknown".to_string(),
+        temperature: 0.0,
         is_charging: false,
     });
 
-    // IP Address on watch
-    let ip_out = run_adb_shell(serial, "ip route").await.unwrap_or_default();
-    let ip_address = ip_out
-        .lines()
-        .find(|l| l.contains("src"))
-        .and_then(|l| l.split_whitespace().last().map(|s| s.to_string()));
+    let ip_address = ip_res.ok().and_then(|s| parse_ip_route(&s));
 
     Ok(DeviceInfo {
         serial: serial.to_string(),
@@ -108,26 +176,26 @@ pub async fn get_device_info(serial: &str) -> Result<DeviceInfo, String> {
 
 /// Parses `dumpsys battery` output for battery percentage, status, and temperature
 pub async fn get_battery_info(serial: &str) -> Result<BatteryInfo, String> {
-    let output = run_adb_shell(serial, "dumpsys battery").await?;
+    let output = run_adb_shell_with_timeout(serial, "dumpsys battery", QUICK_ADB_TIMEOUT_SECS).await?;
     Ok(parse_battery_output(&output))
 }
 
 pub fn parse_battery_output(output: &str) -> BatteryInfo {
-    let mut level = 100;
+    let mut level = 0;
     let mut status_code = 1;
     let mut health_code = 1;
-    let mut temp_raw = 250;
+    let mut temp_raw = 0;
 
     for line in output.lines() {
         let line = line.trim();
         if let Some(val) = line.strip_prefix("level:") {
-            level = val.trim().parse::<i32>().unwrap_or(100);
+            level = val.trim().parse::<i32>().unwrap_or(0);
         } else if let Some(val) = line.strip_prefix("status:") {
             status_code = val.trim().parse::<i32>().unwrap_or(1);
         } else if let Some(val) = line.strip_prefix("health:") {
             health_code = val.trim().parse::<i32>().unwrap_or(1);
         } else if let Some(val) = line.strip_prefix("temperature:") {
-            temp_raw = val.trim().parse::<i32>().unwrap_or(250);
+            temp_raw = val.trim().parse::<i32>().unwrap_or(0);
         }
     }
 
@@ -145,7 +213,7 @@ pub fn parse_battery_output(output: &str) -> BatteryInfo {
         3 => "Overheat",
         4 => "Dead",
         5 => "Over Voltage",
-        _ => "Normal",
+        _ => "Unknown",
     }
     .to_string();
 
@@ -174,5 +242,21 @@ mod tests {
         assert_eq!(info.health, "Good");
         assert_eq!(info.temperature, 28.5);
         assert!(info.is_charging);
+    }
+
+    #[test]
+    fn test_parse_wm_value_prefers_override() {
+        let density = "Physical density: 320\nOverride density: 280\n";
+        assert_eq!(parse_wm_value(density, "density").as_deref(), Some("280"));
+
+        let physical_only = "Physical size: 454x454\n";
+        assert_eq!(parse_wm_value(physical_only, "size").as_deref(), Some("454x454"));
+    }
+
+    #[test]
+    fn test_parse_ip_route_extracts_src_ip() {
+        let route = "192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.42 metric 600\n";
+        assert_eq!(parse_ip_route(route).as_deref(), Some("192.168.1.42"));
+        assert_eq!(parse_ip_route("default via 192.168.1.1 dev wlan0"), None);
     }
 }

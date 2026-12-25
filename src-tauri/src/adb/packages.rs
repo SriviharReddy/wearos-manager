@@ -1,8 +1,10 @@
-use super::runner::{run_adb_device, run_adb_shell};
+use super::runner::{
+    run_adb_device_with_timeout, run_adb_shell_args, validate_package_name, LONG_ADB_TIMEOUT_SECS,
+};
 use super::PackageInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BundledApk {
@@ -12,43 +14,39 @@ pub struct BundledApk {
     pub size_bytes: u64,
 }
 
-/// Lists packages installed on the watch with advanced metadata and filtering
-pub async fn list_packages(serial: &str, filter: &str) -> Result<Vec<PackageInfo>, String> {
-    // 1. Get package paths (-f flag)
-    let pm_flags = match filter {
-        "user" | "playstore" | "sideloaded" => "-3 -f",
-        "system" => "-s -f",
-        "uninstalled" | "hidden" => "-u -f",
-        _ => "-f",
-    };
+fn is_system_path(apk_path: &str) -> bool {
+    const SYSTEM_PREFIXES: &[&str] = &[
+        "/system/",
+        "/system_ext/",
+        "/product/",
+        "/vendor/",
+        "/apex/",
+        "/odm/",
+        "/oem/",
+    ];
+    SYSTEM_PREFIXES.iter().any(|p| apk_path.starts_with(p))
+}
 
-    let list_output = run_adb_shell(serial, &format!("pm list packages {}", pm_flags)).await?;
-
-    // 2. Get installer packages (-i flag) to distinguish Play Store vs sideloaded
-    let installer_output = run_adb_shell(serial, "pm list packages -i")
-        .await
-        .unwrap_or_default();
-
+/// Parses `pm list packages -f`, `-i`, and `-d` outputs into filtered `PackageInfo` items.
+pub fn parse_packages_output(
+    list_output: &str,
+    installer_output: &str,
+    disabled_output: &str,
+    filter: &str,
+) -> Vec<PackageInfo> {
     let mut play_store_packages = HashSet::new();
     for line in installer_output.lines() {
         let line = line.trim();
         // format: package:com.example.app  installer=com.android.vending
         if let Some(pkg_part) = line.strip_prefix("package:") {
-            let parts: Vec<&str> = pkg_part.split("installer=").collect();
-            if parts.len() == 2 {
-                let pkg_name = parts[0].trim();
-                let installer = parts[1].trim();
-                if installer == "com.android.vending" || installer == "com.google.android.packageinstaller" {
-                    play_store_packages.insert(pkg_name.to_string());
+            if let Some((pkg_name, installer)) = pkg_part.split_once("installer=") {
+                if installer.trim() == "com.android.vending" {
+                    play_store_packages.insert(pkg_name.trim().to_string());
                 }
             }
         }
     }
 
-    // 3. Get disabled packages (-d flag)
-    let disabled_output = run_adb_shell(serial, "pm list packages -d")
-        .await
-        .unwrap_or_default();
     let mut disabled_packages = HashSet::new();
     for line in disabled_output.lines() {
         if let Some(pkg) = line.trim().strip_prefix("package:") {
@@ -57,19 +55,15 @@ pub async fn list_packages(serial: &str, filter: &str) -> Result<Vec<PackageInfo
     }
 
     let mut packages = Vec::new();
-
     for line in list_output.lines() {
         let line = line.trim();
-        if !line.starts_with("package:") {
+        let Some(content) = line.strip_prefix("package:") else {
             continue;
-        }
+        };
 
-        let content = &line[8..];
         // format: /data/app/~~.../base.apk=com.example.app
-        let (apk_path, package_name) = if let Some(idx) = content.rfind('=') {
-            let path_str = content[..idx].to_string();
-            let pkg_str = content[idx + 1..].to_string();
-            (Some(path_str), pkg_str)
+        let (apk_path, package_name) = if let Some((path_str, pkg_str)) = content.rsplit_once('=') {
+            (Some(path_str.to_string()), pkg_str.to_string())
         } else {
             (None, content.to_string())
         };
@@ -78,15 +72,10 @@ pub async fn list_packages(serial: &str, filter: &str) -> Result<Vec<PackageInfo
             continue;
         }
 
-        let is_system = apk_path
-            .as_ref()
-            .map(|p| p.starts_with("/system/") || p.starts_with("/product/") || p.starts_with("/vendor/"))
-            .unwrap_or(false);
-
+        let is_system = apk_path.as_deref().is_some_and(is_system_path);
         let is_enabled = !disabled_packages.contains(&package_name);
         let is_play_store = play_store_packages.contains(&package_name);
 
-        // Apply secondary filters
         if filter == "playstore" && !is_play_store {
             continue;
         }
@@ -100,18 +89,56 @@ pub async fn list_packages(serial: &str, filter: &str) -> Result<Vec<PackageInfo
             is_system,
             is_enabled,
             is_play_store,
-            version_name: None,
-            version_code: None,
         });
     }
 
     packages.sort_by(|a, b| a.package_name.cmp(&b.package_name));
-    Ok(packages)
+    packages
 }
 
-/// Sideloads an APK file to the watch
-pub async fn install_apk(serial: &str, apk_path: &str) -> Result<String, String> {
-    let output = run_adb_device(serial, &["install", "-r", "-g", apk_path]).await?;
+/// Lists packages installed on the watch with advanced metadata and filtering
+pub async fn list_packages(serial: &str, filter: &str) -> Result<Vec<PackageInfo>, String> {
+    let pm_flags = match filter {
+        "user" | "playstore" | "sideloaded" => vec!["pm", "list", "packages", "-3", "-f"],
+        "system" => vec!["pm", "list", "packages", "-s", "-f"],
+        "uninstalled" | "hidden" => vec!["pm", "list", "packages", "-u", "-f"],
+        _ => vec!["pm", "list", "packages", "-f"],
+    };
+
+    let (list_res, installer_res, disabled_res) = tokio::join!(
+        run_adb_shell_args(serial, &pm_flags),
+        run_adb_shell_args(serial, &["pm", "list", "packages", "-i"]),
+        run_adb_shell_args(serial, &["pm", "list", "packages", "-d"]),
+    );
+
+    let list_output = list_res?;
+    let installer_output = installer_res.unwrap_or_default();
+    let disabled_output = disabled_res.unwrap_or_default();
+
+    Ok(parse_packages_output(
+        &list_output,
+        &installer_output,
+        &disabled_output,
+        filter,
+    ))
+}
+
+/// Sideloads an APK file to the watch (only auto-grants runtime permissions if requested).
+pub async fn install_apk(
+    serial: &str,
+    apk_path: &str,
+    grant_permissions: bool,
+) -> Result<String, String> {
+    if !Path::new(apk_path).is_file() {
+        return Err(format!("APK file does not exist: {}", apk_path));
+    }
+    let mut args = vec!["install", "-r"];
+    if grant_permissions {
+        args.push("-g");
+    }
+    args.push(apk_path);
+
+    let output = run_adb_device_with_timeout(serial, &args, LONG_ADB_TIMEOUT_SECS).await?;
     let lower = output.to_lowercase();
     if lower.contains("success") {
         Ok(output.trim().to_string())
@@ -121,75 +148,159 @@ pub async fn install_apk(serial: &str, apk_path: &str) -> Result<String, String>
 }
 
 /// Uninstalls an application from the watch
-pub async fn uninstall_package(serial: &str, package: &str, keep_data: bool) -> Result<String, String> {
-    if keep_data {
-        run_adb_shell(serial, &format!("pm uninstall -k --user 0 {}", package)).await
+pub async fn uninstall_package(
+    serial: &str,
+    package: &str,
+    keep_data: bool,
+) -> Result<String, String> {
+    validate_package_name(package)?;
+    let output = if keep_data {
+        run_adb_shell_args(serial, &["pm", "uninstall", "-k", "--user", "0", package]).await?
     } else {
-        run_adb_shell(serial, &format!("pm uninstall --user 0 {}", package)).await
+        run_adb_shell_args(serial, &["pm", "uninstall", "--user", "0", package]).await?
+    };
+
+    if output.to_lowercase().contains("failure") {
+        Err(output.trim().to_string())
+    } else {
+        Ok(output.trim().to_string())
     }
 }
 
 /// Disables an application on the watch
 pub async fn disable_package(serial: &str, package: &str) -> Result<String, String> {
-    run_adb_shell(serial, &format!("pm disable-user --user 0 {}", package)).await
+    validate_package_name(package)?;
+    run_adb_shell_args(serial, &["pm", "disable-user", "--user", "0", package]).await
 }
 
 /// Enables an application on the watch
 pub async fn enable_package(serial: &str, package: &str) -> Result<String, String> {
-    // Try both pm enable and install-existing
-    let _ = run_adb_shell(serial, &format!("cmd package install-existing {}", package)).await;
-    run_adb_shell(serial, &format!("pm enable {}", package)).await
+    validate_package_name(package)?;
+    let enable_res = run_adb_shell_args(serial, &["pm", "enable", package]).await;
+    if enable_res.is_ok() {
+        return enable_res;
+    }
+    // Fallback for packages previously uninstalled for user 0
+    let _ = run_adb_shell_args(serial, &["cmd", "package", "install-existing", package]).await?;
+    run_adb_shell_args(serial, &["pm", "enable", package]).await
 }
 
 /// Clears app data and cache
 pub async fn clear_package(serial: &str, package: &str) -> Result<String, String> {
-    run_adb_shell(serial, &format!("pm clear {}", package)).await
+    validate_package_name(package)?;
+    run_adb_shell_args(serial, &["pm", "clear", package]).await
 }
 
 /// Force stops an application
 pub async fn force_stop_package(serial: &str, package: &str) -> Result<String, String> {
-    run_adb_shell(serial, &format!("am force-stop {}", package)).await
+    validate_package_name(package)?;
+    run_adb_shell_args(serial, &["am", "force-stop", package]).await
 }
 
 /// Launches an application on the watch screen
 pub async fn launch_package(serial: &str, package: &str) -> Result<String, String> {
-    run_adb_shell(
+    validate_package_name(package)?;
+    run_adb_shell_args(
         serial,
-        &format!("monkey -p {} -c android.intent.category.LAUNCHER 1", package),
+        &[
+            "monkey",
+            "-p",
+            package,
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "1",
+        ],
     )
     .await
 }
 
-/// Discovers companion APKs bundled in the workspace or Sideload_apks directory
+/// Discovers companion APKs bundled next to the executable or in `Sideload_apks`.
 pub fn list_bundled_apks() -> Vec<BundledApk> {
     let mut apks = Vec::new();
-    let dirs_to_check = ["Sideload_apks", "# Sideload_apks", "."];
+    let mut seen = HashSet::new();
+    let mut dirs_to_check: Vec<PathBuf> = Vec::new();
 
-    for dir_name in &dirs_to_check {
-        let dir_path = Path::new(dir_name);
-        if let Ok(entries) = std::fs::read_dir(dir_path) {
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(dir) = exe_path.parent() {
+            dirs_to_check.push(dir.join("Sideload_apks"));
+            dirs_to_check.push(dir.join("resources").join("Sideload_apks"));
+        }
+    }
+    dirs_to_check.push(PathBuf::from("Sideload_apks"));
+    dirs_to_check.push(PathBuf::from("."));
+
+    for dir_path in dirs_to_check {
+        if let Ok(entries) = std::fs::read_dir(&dir_path) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file() && path.extension().is_some_and(|ext| ext == "apk") {
-                    let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-                    let name = file_name.replace(".apk", "").replace("_wear", "").replace("_", " ");
-                    let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                    let full_path = std::fs::canonicalize(&path)
-                        .unwrap_or(path)
-                        .to_string_lossy()
-                        .to_string();
-
-                    apks.push(BundledApk {
-                        name,
-                        file_name,
-                        path: full_path,
-                        size_bytes,
-                    });
+                let is_apk = path.is_file()
+                    && path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("apk"));
+                if !is_apk {
+                    continue;
                 }
+
+                let canonical = std::fs::canonicalize(&path).unwrap_or(path.clone());
+                if !seen.insert(canonical.clone()) {
+                    continue;
+                }
+
+                let file_name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                let name = file_name
+                    .rsplit_once('.')
+                    .map(|(stem, _)| stem)
+                    .unwrap_or(&file_name)
+                    .replace("_wear", "")
+                    .replace('_', " ");
+                let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+
+                apks.push(BundledApk {
+                    name,
+                    file_name,
+                    path: canonical.to_string_lossy().to_string(),
+                    size_bytes,
+                });
             }
         }
     }
 
-    apks.sort_by(|a, b| a.name.cmp(&b.name));
+    apks.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     apks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_packages_output_playstore_and_system() {
+        let list = "\
+package:/data/app/~~abc/base.apk=com.example.play
+package:/data/app/~~def/base.apk=com.example.sideload
+package:/system_ext/priv-app/Foo/Foo.apk=com.android.foo
+";
+        let installers = "\
+package:com.example.play  installer=com.android.vending
+package:com.example.sideload  installer=com.google.android.packageinstaller
+";
+        let disabled = "package:com.android.foo\n";
+
+        let play = parse_packages_output(list, installers, disabled, "playstore");
+        assert_eq!(play.len(), 1);
+        assert_eq!(play[0].package_name, "com.example.play");
+
+        let sideload = parse_packages_output(list, installers, disabled, "sideloaded");
+        assert_eq!(sideload.len(), 2); // packageinstaller is NOT Play Store
+
+        let all = parse_packages_output(list, installers, disabled, "all");
+        let sys = all.iter().find(|p| p.package_name == "com.android.foo").unwrap();
+        assert!(sys.is_system);
+        assert!(!sys.is_enabled);
+    }
 }

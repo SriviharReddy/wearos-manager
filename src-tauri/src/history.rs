@@ -2,6 +2,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceHistoryRecord {
@@ -10,6 +11,11 @@ pub struct DeviceHistoryRecord {
     pub ip: String,
     pub port: u16,
     pub model: String,
+}
+
+fn history_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
 }
 
 fn get_history_file_path() -> PathBuf {
@@ -30,11 +36,8 @@ pub fn load_history() -> Vec<DeviceHistoryRecord> {
         }
     }
 
-    // Check for seed Device_history.txt if initial run
-    let seed_paths = [
-        "bin/Device_history.txt",
-        "Device_history.txt",
-    ];
+    // Check for seed Device_history.txt on initial run
+    let seed_paths = ["bin/Device_history.txt", "Device_history.txt"];
     for path_str in &seed_paths {
         let p = Path::new(path_str);
         if p.exists() {
@@ -52,15 +55,16 @@ pub fn load_history() -> Vec<DeviceHistoryRecord> {
 }
 
 /// Appends a new device connection to the history
-pub fn record_connection(ip: &str, port: u16, model: &str) {
+pub fn record_connection(ip: &str, port: u16, model: &str) -> Result<(), String> {
+    let _guard = history_lock()
+        .lock()
+        .map_err(|_| "History lock poisoned".to_string())?;
     let mut history = load_history();
     let now = Local::now();
     let date = now.format("%d-%m-%Y").to_string();
     let time = now.format("%H:%M:%S").to_string();
 
-    // Deduplicate or update
     history.retain(|r| !(r.ip == ip && r.port == port));
-
     history.insert(
         0,
         DeviceHistoryRecord {
@@ -72,31 +76,47 @@ pub fn record_connection(ip: &str, port: u16, model: &str) {
         },
     );
 
-    // Keep top 50
     if history.len() > 50 {
         history.truncate(50);
     }
 
-    let _ = save_history(&history);
+    save_history(&history)
 }
 
-/// Saves history array to JSON
+/// Saves history array atomically to JSON via temp file + rename.
 pub fn save_history(records: &[DeviceHistoryRecord]) -> Result<(), String> {
     let path = get_history_file_path();
     let json = serde_json::to_string_pretty(records).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    let tmp_path = path.with_extension("json.tmp");
+    fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
+    fs::rename(&tmp_path, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        e.to_string()
+    })
 }
 
 /// Clears all connection history records
 pub fn clear_all_history() -> Result<(), String> {
+    let _guard = history_lock()
+        .lock()
+        .map_err(|_| "History lock poisoned".to_string())?;
     save_history(&[])
 }
 
 /// Removes a single history entry by IP and Port
 pub fn remove_history_record(ip: &str, port: u16) -> Result<(), String> {
+    let _guard = history_lock()
+        .lock()
+        .map_err(|_| "History lock poisoned".to_string())?;
     let mut history = load_history();
     history.retain(|r| !(r.ip == ip && r.port == port));
     save_history(&history)
+}
+
+fn looks_like_date(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Parses the legacy Device_history.txt format
@@ -107,7 +127,7 @@ fn parse_legacy_history(content: &str) -> Vec<DeviceHistoryRecord> {
         // Format: 12-03-2025 22:04:20.22 192.168.1.37 36539 samsung SM-R870
         if parts.len() >= 4 {
             let date = parts[0];
-            if !date.contains('-') {
+            if !looks_like_date(date) {
                 continue;
             }
             let time = parts[1];
@@ -141,7 +161,7 @@ mod tests {
 
     #[test]
     fn test_parse_legacy_history() {
-        let sample = "Date       Time          IP Device     port                Device \n12-03-2025 22:04:20.22    192.168.1.37  36539        samsung SM-R870\n20-03-2026 12:07:14.10    192.168.1.14  45691        OnePlus OPWWE231";
+        let sample = "Date       Time          IP Device     port                Device \n----------\n12-03-2025 22:04:20.22    192.168.1.37  36539        samsung SM-R870\n20-03-2026 12:07:14.10    192.168.1.14  45691        OnePlus OPWWE231";
         let records = parse_legacy_history(sample);
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].ip, "192.168.1.14");

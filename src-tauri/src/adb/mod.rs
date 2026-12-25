@@ -57,8 +57,6 @@ pub struct PackageInfo {
     pub is_system: bool,
     pub is_enabled: bool,
     pub is_play_store: bool,
-    pub version_name: Option<String>,
-    pub version_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,6 +76,7 @@ pub struct FileEntry {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
+    pub is_symlink: bool,
     pub size_bytes: u64,
     pub permissions: String,
     pub modified: String,
@@ -114,73 +113,129 @@ pub struct AnimationScales {
     pub animator_duration_scale: f32,
 }
 
-/// Locates the adb executable
+/// Locates the adb executable across Windows, macOS, and Linux.
 pub fn find_adb_path() -> PathBuf {
-    // 1. Check system PATH
     if let Ok(path) = which::which("adb") {
         return path;
     }
 
-    // 2. Check well-known Windows locations
-    let candidates = [
-        r"C:\Program Files\platform-tools\adb.exe",
-        r"C:\Software\platform-tools\adb.exe",
-        r"C:\platform-tools\adb.exe",
-        r"C:\adb\adb.exe",
-        r"C:\Program Files (x86)\Android\android-sdk\platform-tools\adb.exe",
-    ];
+    let mut candidates: Vec<PathBuf> = Vec::new();
 
-    for candidate in &candidates {
-        let p = Path::new(candidate);
-        if p.exists() {
-            return p.to_path_buf();
+    #[cfg(windows)]
+    {
+        candidates.extend([
+            PathBuf::from(r"C:\Program Files\platform-tools\adb.exe"),
+            PathBuf::from(r"C:\Software\platform-tools\adb.exe"),
+            PathBuf::from(r"C:\platform-tools\adb.exe"),
+            PathBuf::from(r"C:\adb\adb.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Android\android-sdk\platform-tools\adb.exe"),
+        ]);
+        if let Some(local) = dirs::data_local_dir() {
+            candidates.push(local.join("Android").join("Sdk").join("platform-tools").join("adb.exe"));
         }
     }
 
-    // 3. Fallback to bare command name
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            candidates.push(home.join("Library/Android/sdk/platform-tools/adb"));
+        }
+        candidates.extend([
+            PathBuf::from("/opt/homebrew/bin/adb"),
+            PathBuf::from("/usr/local/bin/adb"),
+        ]);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(home) = dirs::home_dir() {
+            candidates.push(home.join("Android/Sdk/platform-tools/adb"));
+        }
+        candidates.extend([
+            PathBuf::from("/usr/bin/adb"),
+            PathBuf::from("/usr/local/bin/adb"),
+        ]);
+    }
+
+    if let Ok(sdk_root) = std::env::var("ANDROID_HOME").or_else(|_| std::env::var("ANDROID_SDK_ROOT")) {
+        let exe = if cfg!(windows) { "adb.exe" } else { "adb" };
+        candidates.insert(0, PathBuf::from(sdk_root).join("platform-tools").join(exe));
+    }
+
+    for candidate in candidates {
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+
     PathBuf::from("adb")
 }
 
-/// Locates the scrcpy executable
+/// Locates the scrcpy executable across Windows, macOS, and Linux.
 pub fn find_scrcpy_path() -> Option<PathBuf> {
     if let Ok(path) = which::which("scrcpy") {
         return Some(path);
     }
 
-    let candidates = [
-        r"C:\Program Files\scrcpy\scrcpy.exe",
-        r"C:\scrcpy\scrcpy.exe",
-        r"scrcpy.exe",
-    ];
-
-    for candidate in &candidates {
-        let p = Path::new(candidate);
-        if p.exists() {
-            return Some(p.to_path_buf());
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(dir) = exe_path.parent() {
+            let bin_name = if cfg!(windows) { "scrcpy.exe" } else { "scrcpy" };
+            candidates.push(dir.join(bin_name));
+            candidates.push(dir.join("bin").join(bin_name));
         }
     }
 
-    None
+    #[cfg(windows)]
+    candidates.extend([
+        PathBuf::from(r"C:\Program Files\scrcpy\scrcpy.exe"),
+        PathBuf::from(r"C:\scrcpy\scrcpy.exe"),
+        PathBuf::from("scrcpy.exe"),
+    ]);
+
+    #[cfg(target_os = "macos")]
+    candidates.extend([
+        PathBuf::from("/opt/homebrew/bin/scrcpy"),
+        PathBuf::from("/usr/local/bin/scrcpy"),
+    ]);
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    candidates.extend([
+        PathBuf::from("/usr/bin/scrcpy"),
+        PathBuf::from("/usr/local/bin/scrcpy"),
+    ]);
+
+    candidates.into_iter().find(|p| p.exists())
 }
 
-/// Locates the uad-ng executable (Universal Android Debloater)
+/// Locates the uad-ng executable (Universal Android Debloater).
 pub fn find_uad_path() -> Option<PathBuf> {
-    let candidates = [
-        "bin/uad-ng-windows.exe",
-        "resources/bin/uad-ng-windows.exe",
-        "uad-ng-windows.exe",
-    ];
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let names: &[&str] = if cfg!(windows) {
+        &["uad-ng-windows.exe", "uad-ng.exe"]
+    } else {
+        &["uad-ng", "uad-ng-linux", "uad-ng-macos"]
+    };
 
-    for c in &candidates {
-        let p = Path::new(c);
-        if p.exists() {
-            return Some(p.to_path_buf());
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(dir) = exe_path.parent() {
+            for name in names {
+                candidates.push(dir.join("bin").join(name));
+                candidates.push(dir.join("resources").join("bin").join(name));
+                candidates.push(dir.join(name));
+            }
         }
     }
 
-    if let Ok(path) = which::which("uad-ng") {
-        return Some(path);
+    for name in names {
+        candidates.push(Path::new("bin").join(name));
+        candidates.push(Path::new("resources").join("bin").join(name));
+        candidates.push(PathBuf::from(name));
     }
 
-    None
+    if let Some(found) = candidates.into_iter().find(|p| p.exists()) {
+        return Some(found);
+    }
+
+    which::which("uad-ng").ok()
 }
