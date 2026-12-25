@@ -8,6 +8,7 @@ export const LogDrawer: React.FC = () => {
   const [filter, setFilter] = useState<string>("all");
   const [copied, setCopied] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -15,24 +16,35 @@ export const LogDrawer: React.FC = () => {
     }
   }, [logs, isOpen]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   if (!isOpen) return null;
 
-  const filteredLogs = logs.filter((log) => {
-    if (filter === "all") return true;
-    return log.level === filter;
-  });
+  const filteredLogs = logs.filter((log) => (filter === "all" ? true : log.level === filter));
 
-  const handleCopyLogs = () => {
-    const text = logs
-      .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.command ? `(${l.command}) ` : ""}${l.message}`)
-      .join("\n");
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyLogs = async () => {
+    try {
+      const text = filteredLogs
+        .map(
+          (l) =>
+            `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.command ? `(${l.command}) ` : ""}${l.message}`
+        )
+        .join("\n");
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error("Failed to copy logs:", err);
+    }
   };
 
   const levelBadge = {
-    info: "text-zinc-300 bg-zinc-850 border-zinc-700",
+    info: "text-zinc-300 bg-zinc-800 border-zinc-700",
     success: "text-emerald-400 bg-emerald-950/40 border-emerald-800/50",
     warn: "text-amber-400 bg-amber-950/40 border-amber-800/50",
     error: "text-rose-400 bg-rose-950/40 border-rose-800/50",
@@ -40,20 +52,19 @@ export const LogDrawer: React.FC = () => {
 
   return (
     <div className="h-60 bg-zinc-950 border-t border-zinc-800 shadow-2xl flex flex-col shrink-0 z-20">
-      {/* Header bar */}
       <div className="flex items-center justify-between px-4 h-9 bg-zinc-900 border-b border-zinc-800 select-none">
         <div className="flex items-center gap-2 text-xs font-mono text-zinc-300">
           <Terminal className="w-3.5 h-3.5 text-zinc-400" />
           <span className="font-medium text-zinc-200">Terminal Output</span>
-          <span className="text-zinc-500">({logs.length})</span>
+          <span className="text-zinc-500">({filteredLogs.length})</span>
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Filter pills */}
           <div className="flex items-center gap-1 text-[11px]">
             {["all", "info", "success", "warn", "error"].map((f) => (
               <button
                 key={f}
+                type="button"
                 onClick={() => setFilter(f)}
                 className={clsx(
                   "px-2 py-0.5 rounded capitalize transition-colors",
@@ -67,37 +78,43 @@ export const LogDrawer: React.FC = () => {
             ))}
           </div>
 
-          {/* Copy */}
           <button
+            type="button"
             onClick={handleCopyLogs}
             className="p-1 rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-            title="Copy all logs"
+            title="Copy visible logs"
+            aria-label="Copy visible logs"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
           </button>
 
-          {/* Clear */}
           <button
+            type="button"
             onClick={clearLogs}
             className="p-1 rounded text-zinc-400 hover:text-rose-400 hover:bg-zinc-800 transition-colors"
             title="Clear logs"
+            aria-label="Clear logs"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
 
-          {/* Close */}
           <button
+            type="button"
             onClick={() => setOpen(false)}
             className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
-            title="Close Console"
+            title="Close console"
+            aria-label="Close console"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Console Output Area */}
-      <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-1.5 bg-zinc-950">
+      <div className="flex-1 overflow-y-auto p-3 font-mono text-xs space-y-1.5 bg-zinc-950 select-text">
         {filteredLogs.length === 0 ? (
           <div className="text-zinc-600 italic py-4 text-center">No logs matching filter.</div>
         ) : (
@@ -108,7 +125,7 @@ export const LogDrawer: React.FC = () => {
               </span>
               <span
                 className={clsx(
-                  "px-1.5 py-0.2 rounded text-[10px] uppercase font-mono font-medium border shrink-0",
+                  "px-1.5 py-0.5 rounded text-[10px] uppercase font-mono font-medium border shrink-0",
                   levelBadge[log.level]
                 )}
               >

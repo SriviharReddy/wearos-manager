@@ -1,8 +1,10 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Modal } from "./Modal";
 import { Button } from "./Button";
 import { Watch, ExternalLink, Shield } from "lucide-react";
 import { open as openUrl } from "@tauri-apps/plugin-shell";
+import { getVersion } from "@tauri-apps/api/app";
+import { useLogStore } from "@/store/useLogStore";
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -10,48 +12,46 @@ interface AboutModalProps {
 }
 
 export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
+  const [version, setVersion] = useState("1.0.0");
+
+  useEffect(() => {
+    if (!isOpen) return;
+    getVersion()
+      .then((v) => setVersion(v))
+      .catch(() => {});
+  }, [isOpen]);
+
   const handleOpenLink = async (url: string) => {
     try {
       await openUrl(url);
-    } catch {
-      window.open(url, "_blank");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      useLogStore.getState().addLog("error", `Failed to open link: ${msg}`);
     }
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="About WearOS Manager"
-      maxWidth="sm"
-    >
+    <Modal isOpen={isOpen} onClose={onClose} title="About WearOS Manager" maxWidth="sm">
       <div className="flex flex-col items-center text-center space-y-4 py-1">
-        {/* App Icon */}
         <div className="p-3 rounded-2xl bg-zinc-800 border border-zinc-700/80 shadow-md">
           <Watch className="w-8 h-8 text-zinc-100" />
         </div>
 
-        {/* Title & Version */}
         <div>
-          <h3 className="text-sm font-semibold text-zinc-100 tracking-tight">
-            WearOS Manager
-          </h3>
-          <p className="text-[11px] text-zinc-400 font-mono mt-0.5">Version 1.0.0</p>
+          <h3 className="text-sm font-semibold text-zinc-100 tracking-tight">WearOS Manager</h3>
+          <p className="text-[11px] text-zinc-400 font-mono mt-0.5">Version {version}</p>
         </div>
 
-        {/* Description */}
         <p className="text-xs text-zinc-400 leading-relaxed max-w-xs">
-          A high-performance desktop suite for managing, sideloading, debloating, and customizing Wear OS smartwatches via ADB.
+          A high-performance desktop suite for managing, sideloading, debloating, and customizing
+          Wear OS smartwatches via ADB.
         </p>
 
-        {/* Meta Pills */}
         <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-zinc-400 font-mono">
           <span className="px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700">
             Tauri v2
           </span>
-          <span className="px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700">
-            Rust
-          </span>
+          <span className="px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700">Rust</span>
           <span className="px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700">
             React 19
           </span>
@@ -60,7 +60,6 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
           </span>
         </div>
 
-        {/* Action Buttons */}
         <div className="w-full space-y-2 pt-2">
           <Button
             variant="primary"
@@ -79,18 +78,20 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
           <Button
             variant="secondary"
             className="w-full"
-            onClick={() => handleOpenLink("https://github.com/SriviharReddy/wearos-manager/releases")}
+            onClick={() =>
+              handleOpenLink("https://github.com/SriviharReddy/wearos-manager/releases")
+            }
             leftIcon={<Shield className="w-4 h-4" />}
             rightIcon={<ExternalLink className="w-3.5 h-3.5 opacity-60" />}
           >
-            Releases & Updates
+            Releases &amp; Updates
           </Button>
         </div>
 
-        {/* Author Credit */}
         <div className="pt-1 text-[11px] text-zinc-500 flex items-center gap-1">
           <span>Developed by</span>
           <button
+            type="button"
             onClick={() => handleOpenLink("https://github.com/SriviharReddy")}
             className="text-zinc-300 hover:text-white font-medium underline underline-offset-2"
           >

@@ -9,8 +9,15 @@ import { clsx } from "clsx";
 
 export const Header: React.FC = () => {
   const { t, i18n } = useTranslation();
-  const { devices, activeSerial, setActiveSerial, refreshDevices, restartAdb, deviceInfo } =
-    useDeviceStore();
+  const {
+    devices,
+    activeSerial,
+    setActiveSerial,
+    refreshDevices,
+    isRefreshing,
+    restartAdb,
+    deviceInfo,
+  } = useDeviceStore();
   const { toggleOpen, isOpen } = useLogStore();
   const [aboutOpen, setAboutOpen] = useState(false);
 
@@ -21,11 +28,13 @@ export const Header: React.FC = () => {
   return (
     <>
       <header className="h-12 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between px-5 shrink-0 select-none">
-        {/* Left: Device selector */}
         <div className="flex items-center gap-2.5">
-          <label className="text-xs font-medium text-zinc-400">Device:</label>
+          <label htmlFor="device-select" className="text-xs font-medium text-zinc-400">
+            Device:
+          </label>
           {devices.length > 0 ? (
             <select
+              id="device-select"
               value={activeSerial || ""}
               onChange={(e) => setActiveSerial(e.target.value || null)}
               className="bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 rounded-md px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-zinc-400 max-w-xs truncate"
@@ -33,6 +42,7 @@ export const Header: React.FC = () => {
               {devices.map((d) => (
                 <option key={d.serial} value={d.serial}>
                   {d.model || d.serial} ({d.serial})
+                  {d.state !== "device" ? ` [${d.state}]` : ""}
                 </option>
               ))}
             </select>
@@ -41,17 +51,17 @@ export const Header: React.FC = () => {
           )}
 
           <button
+            type="button"
             onClick={() => refreshDevices()}
             className="p-1 rounded text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
             title={t("app.refresh")}
+            aria-label={t("app.refresh")}
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className={clsx("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
           </button>
         </div>
 
-        {/* Right: Actions & Indicators */}
         <div className="flex items-center gap-2.5">
-          {/* Battery pill if connected */}
           {deviceInfo && (
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-300">
               <Zap
@@ -68,8 +78,8 @@ export const Header: React.FC = () => {
             </div>
           )}
 
-          {/* Restart ADB */}
           <button
+            type="button"
             onClick={() => restartAdb()}
             className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 hover:text-white text-xs font-medium transition-colors"
             title="Restart ADB daemon"
@@ -77,46 +87,50 @@ export const Header: React.FC = () => {
             {t("app.restartAdb")}
           </button>
 
-          {/* Language selector */}
           <div className="flex items-center gap-1 bg-zinc-800 border border-zinc-700 rounded-md px-2 py-1">
             <Globe className="w-3 h-3 text-zinc-400" />
             <select
+              aria-label="Language"
               value={i18n.language.startsWith("es") ? "es" : "en"}
               onChange={handleLanguageChange}
               className="bg-transparent text-xs text-zinc-300 focus:outline-none cursor-pointer"
             >
-              <option value="en" className="bg-zinc-800 text-white">English</option>
-              <option value="es" className="bg-zinc-800 text-white">Español</option>
+              <option value="en" className="bg-zinc-800 text-white">
+                English
+              </option>
+              <option value="es" className="bg-zinc-800 text-white">
+                Español
+              </option>
             </select>
           </div>
 
-          {/* Toggle Console Drawer */}
           <button
+            type="button"
             onClick={() => toggleOpen()}
             className={clsx(
               "px-2.5 py-1 rounded-md border transition-colors flex items-center gap-1.5 text-xs font-medium",
               isOpen
-                ? "bg-zinc-100 text-zinc-950 border-zinc-100 font-medium"
+                ? "bg-zinc-100 text-zinc-950 border-zinc-100"
                 : "bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border-zinc-700"
             )}
-            title="Toggle ADB Console"
+            title="Toggle ADB log drawer"
           >
             <Terminal className="w-3.5 h-3.5" />
             <span>{t("app.terminal")}</span>
           </button>
 
-          {/* About Modal Trigger */}
           <button
+            type="button"
             onClick={() => setAboutOpen(true)}
             className="p-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-400 hover:text-white transition-colors"
             title="About WearOS Manager"
+            aria-label="About WearOS Manager"
           >
             <HelpCircle className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
 
-      {/* About Modal Dialog */}
       <AboutModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
     </>
   );

@@ -18,7 +18,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({ info }) => {
     },
     {
       label: t("dashboard.wearVersion"),
-      value: info.wearos_version || "Wear OS 5.0",
+      value: info.wearos_version || "Unknown",
       icon: Layers,
     },
     {
@@ -28,7 +28,7 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({ info }) => {
     },
     {
       label: t("dashboard.ipAddress"),
-      value: info.ip_address || "Wi-Fi Connected",
+      value: info.ip_address || "Unavailable",
       icon: Wifi,
     },
     {
@@ -45,40 +45,36 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({ info }) => {
 
   return (
     <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm">
-      {/* Header */}
       <div className="flex items-center gap-3 pb-3.5 border-b border-zinc-800">
         <div className="p-2.5 bg-zinc-800 border border-zinc-700/80 rounded-lg text-zinc-100">
           <Watch className="w-5 h-5" />
         </div>
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">
+            <h2 className="text-sm font-semibold text-zinc-100 tracking-tight truncate">
               {info.manufacturer} {info.model}
             </h2>
-            <span className="inline-flex items-center px-2 py-0.2 rounded text-[10px] font-medium bg-emerald-950/60 border border-emerald-500/40 text-emerald-400">
+            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-950/60 border border-emerald-500/40 text-emerald-400 shrink-0">
               Online
             </span>
           </div>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Connected via ADB
-          </p>
+          <p className="text-xs text-zinc-400 mt-0.5">Connected via ADB</p>
         </div>
       </div>
 
-      {/* Grid Specs */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-3">
-        {details.map((item, index) => {
+        {details.map((item) => {
           const Icon = item.icon;
           return (
             <div
-              key={index}
-              className="p-2.5 rounded-lg bg-zinc-950/60 border border-zinc-800/80 flex flex-col justify-between"
+              key={item.label}
+              className="p-2.5 rounded-lg bg-zinc-950/60 border border-zinc-800/80 flex flex-col justify-between min-w-0"
             >
               <div className="flex items-center gap-1.5 text-zinc-400 text-xs mb-1">
-                <Icon className="w-3 h-3 text-zinc-400" />
-                <span>{item.label}</span>
+                <Icon className="w-3 h-3 text-zinc-400 shrink-0" />
+                <span className="truncate">{item.label}</span>
               </div>
-              <span className="font-medium text-zinc-200 text-xs truncate">
+              <span className="font-medium text-zinc-200 text-xs truncate select-text">
                 {item.value}
               </span>
             </div>

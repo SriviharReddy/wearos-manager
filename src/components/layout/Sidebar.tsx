@@ -22,9 +22,23 @@ export const Sidebar: React.FC = () => {
   const currentView = useDeviceStore((s) => s.currentView);
   const setCurrentView = useDeviceStore((s) => s.setCurrentView);
   const activeSerial = useDeviceStore((s) => s.activeSerial);
+  const devices = useDeviceStore((s) => s.devices);
   const deviceInfo = useDeviceStore((s) => s.deviceInfo);
 
-  const navItems: { id: ViewType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  const activeDevice = devices.find((d) => d.serial === activeSerial);
+  const statusDotClass = !activeSerial
+    ? "bg-zinc-600"
+    : activeDevice?.state === "device"
+    ? "bg-emerald-500"
+    : activeDevice?.state === "unauthorized"
+    ? "bg-amber-400"
+    : "bg-rose-500";
+
+  const navItems: {
+    id: ViewType;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
     { id: "dashboard", label: t("nav.dashboard"), icon: LayoutDashboard },
     { id: "connect", label: t("nav.connect"), icon: Wifi },
     { id: "sideload", label: t("nav.sideload"), icon: Download },
@@ -39,7 +53,6 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className="w-56 bg-zinc-900 border-r border-zinc-800 flex flex-col justify-between shrink-0 select-none">
-      {/* Brand Header */}
       <div>
         <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-zinc-800/80">
           <div className="p-1.5 rounded-lg bg-zinc-800 text-zinc-100 border border-zinc-700">
@@ -51,7 +64,6 @@ export const Sidebar: React.FC = () => {
           </div>
         </div>
 
-        {/* Navigation list */}
         <nav className="p-2 space-y-0.5">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -59,15 +71,18 @@ export const Sidebar: React.FC = () => {
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => setCurrentView(item.id)}
                 className={clsx(
                   "w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs transition-colors text-left",
                   isActive
                     ? "bg-zinc-800 text-zinc-100 font-medium"
-                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-850"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
                 )}
               >
-                <Icon className={clsx("w-3.5 h-3.5", isActive ? "text-zinc-200" : "text-zinc-400")} />
+                <Icon
+                  className={clsx("w-3.5 h-3.5", isActive ? "text-zinc-200" : "text-zinc-400")}
+                />
                 <span>{item.label}</span>
               </button>
             );
@@ -75,23 +90,17 @@ export const Sidebar: React.FC = () => {
         </nav>
       </div>
 
-      {/* Device connection status footer */}
       <div className="p-3 m-2.5 rounded-lg bg-zinc-950/60 border border-zinc-800/80">
         <div className="flex items-center gap-2">
-          <span
-            className={clsx(
-              "w-2 h-2 rounded-full shrink-0",
-              activeSerial ? "bg-emerald-500" : "bg-zinc-600"
-            )}
-          />
+          <span className={clsx("w-2 h-2 rounded-full shrink-0", statusDotClass)} />
           <span className="text-xs font-medium text-zinc-200 truncate">
-            {activeSerial ? deviceInfo?.model || "Connected" : t("app.noDevice")}
+            {activeSerial
+              ? deviceInfo?.model || activeDevice?.model || activeDevice?.state || "Connected"
+              : t("app.noDevice")}
           </span>
         </div>
         {activeSerial && (
-          <p className="text-[11px] font-mono text-zinc-400 truncate mt-0.5">
-            {activeSerial}
-          </p>
+          <p className="text-[11px] font-mono text-zinc-400 truncate mt-0.5">{activeSerial}</p>
         )}
       </div>
     </aside>
