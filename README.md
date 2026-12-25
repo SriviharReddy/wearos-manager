@@ -56,15 +56,13 @@ Comprehensive guides for using and extending WearOS Manager:
 
 ## 📥 Downloads
 
-Grab the latest release from the [Releases Page](https://github.com/SriviharReddy/wearos-manager/releases):
+Grab the latest Windows build from the [Releases Page](https://github.com/SriviharReddy/wearos-manager/releases/latest):
 
 | Download | Type |
 | :--- | :--- |
-| **[`WearOS.Manager.exe`](https://github.com/SriviharReddy/wearos-manager/releases/latest/download/WearOS.Manager.exe)** | Portable Standalone Executable (No installation required) |
-| **[`WearOS.Manager_1.0.0_x64-setup.exe`](https://github.com/SriviharReddy/wearos-manager/releases/latest/download/WearOS.Manager_1.0.0_x64-setup.exe)** | Windows Setup Installer (NSIS) |
-| **[`WearOS.Manager_1.0.0_x64_en-US.msi`](https://github.com/SriviharReddy/wearos-manager/releases/latest/download/WearOS.Manager_1.0.0_x64_en-US.msi)** | Windows MSI Package |
-
----
+| **`WearOS Manager` Portable (`.exe`)** | Standalone executable (no installation required) |
+| **Windows Setup Installer (`*-setup.exe`)** | NSIS installer |
+| **Windows MSI Package (`*.msi`)** | MSI installer |
 
 ---
 

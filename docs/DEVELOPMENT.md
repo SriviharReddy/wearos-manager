@@ -54,10 +54,11 @@ This document covers the internal design, coding practices, and contribution arc
 * `src/components/`: Modular reusable widgets:
   * `watch/`: `BatteryGauge.tsx`, `DeviceCard.tsx`, `DpadController.tsx`.
   * `layout/`: `Header.tsx`, `Sidebar.tsx`, `StatusBar.tsx`.
-  * `common/`: `Button.tsx`, `Modal.tsx`, `ProgressBar.tsx`, `LogDrawer.tsx`.
+  * `common/`: `Button.tsx`, `Modal.tsx`, `ErrorBoundary.tsx`, `LogDrawer.tsx`, `AboutModal.tsx`.
 * `src/store/`: Zustand reactive stores:
-  * `useDeviceStore.ts`: Connected device list, selected device, telemetry state, packages, history.
-  * `useAppStore.ts`: Theme, active view, UI notifications, dialog states.
+  * `useDeviceStore.ts`: Connected device list, active view, selected device, telemetry state, and connection history.
+  * `useAppStore.ts`: Installed packages, bundled APKs, backups, sideload queue, and package actions.
+  * `useConsoleStore.ts`: Persistent raw ADB console output and command history.
   * `useLogStore.ts`: Real-time execution logs with timestamps.
 * `src/i18n/`: Internationalization configuration and language resource dictionaries (`en.json`, `es.json`).
 * `src/types/`: TypeScript definitions (`adb.ts`).
@@ -87,10 +88,11 @@ To expose a new feature through the Tauri IPC pipeline:
 ### 1. Implement the Rust Logic in `src-tauri/src/adb/`
 ```rust
 // in src-tauri/src/adb/my_feature.rs
-use super::runner::run_adb_shell;
+use super::runner::run_adb_shell_args;
 
 pub async fn my_custom_tweak(serial: &str, value: i32) -> Result<String, String> {
-    run_adb_shell(serial, &format!("settings put global my_setting {}", value)).await
+    let val = value.to_string();
+    run_adb_shell_args(serial, &["settings", "put", "global", "my_setting", &val]).await
 }
 ```
 
