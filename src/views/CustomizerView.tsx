@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDeviceStore } from "@/store/useDeviceStore";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/common/Button";
+import { ToggleSwitch } from "@/components/common/ToggleSwitch";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useLogStore } from "@/store/useLogStore";
@@ -16,6 +17,7 @@ import {
   Vibrate,
   RefreshCw,
   Sun,
+  Upload,
 } from "lucide-react";
 import { clsx } from "clsx";
 
@@ -188,11 +190,73 @@ export const CustomizerView: React.FC = () => {
     }
   };
 
+  const displayToggles: {
+    key: "aod_enabled" | "auto_brightness_enabled" | "theater_mode_enabled" | "dev_options_enabled";
+    command: string;
+    label: string;
+    hint: string;
+  }[] = [
+    {
+      key: "aod_enabled",
+      command: "apply_aod",
+      label: t("customizer.aod"),
+      hint: "Keep ambient watchface visible",
+    },
+    {
+      key: "auto_brightness_enabled",
+      command: "apply_auto_brightness",
+      label: t("customizer.autoBrightness"),
+      hint: "Adjust automatically with ambient light sensor",
+    },
+    {
+      key: "theater_mode_enabled",
+      command: "apply_theater_mode",
+      label: t("customizer.theaterMode"),
+      hint: "Keep screen dark and disable tilt-to-wake",
+    },
+    {
+      key: "dev_options_enabled",
+      command: "apply_dev_options",
+      label: t("customizer.devOptions"),
+      hint: "Show Developer Options menu on watch",
+    },
+  ];
+
+  const vibToggles: {
+    key: "ringtone_vibration" | "notification_vibration" | "haptic_feedback";
+    command: string;
+    label: string;
+    hint: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    {
+      key: "ringtone_vibration",
+      command: "apply_ringtone_vibration",
+      label: t("customizer.ringtoneVib"),
+      hint: "Vibrate during incoming call rings",
+      icon: Vibrate,
+    },
+    {
+      key: "notification_vibration",
+      command: "apply_notification_vibration",
+      label: t("customizer.notifVib"),
+      hint: "Vibrate when new notifications arrive",
+      icon: Bell,
+    },
+    {
+      key: "haptic_feedback",
+      command: "apply_haptic_feedback",
+      label: t("customizer.hapticFeedback"),
+      hint: "Tactile pulse on touches and hardware presses",
+      icon: Sliders,
+    },
+  ];
+
   return (
-    <div className="flex-1 overflow-y-auto p-5 space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="view-container">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
+          <h2 className="text-lg font-semibold text-zinc-50 tracking-tight">
             {t("customizer.title")}
           </h2>
           <p className="text-xs text-zinc-400 mt-0.5">{t("customizer.description")}</p>
@@ -200,7 +264,7 @@ export const CustomizerView: React.FC = () => {
 
         <Button
           size="sm"
-          variant="ghost"
+          variant="secondary"
           onClick={() => loadSettings()}
           isLoading={isLoading}
           disabled={!activeSerial}
@@ -210,122 +274,91 @@ export const CustomizerView: React.FC = () => {
         </Button>
       </div>
 
-      <div className="flex items-center gap-1.5 border-b border-zinc-800 pb-2.5">
-        <button
-          type="button"
-          onClick={() => setActiveTab("display")}
-          className={clsx(
-            "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
-            activeTab === "display"
-              ? "bg-zinc-800 text-zinc-100 border border-zinc-700"
-              : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
-          )}
-        >
-          <Sliders className="w-3.5 h-3.5" />
-          <span>{t("customizer.displayTab")}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("audio")}
-          className={clsx(
-            "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
-            activeTab === "audio"
-              ? "bg-zinc-800 text-zinc-100 border border-zinc-700"
-              : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
-          )}
-        >
-          <Volume2 className="w-3.5 h-3.5" />
-          <span>{t("customizer.audioTab")}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("vibration")}
-          className={clsx(
-            "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors",
-            activeTab === "vibration"
-              ? "bg-zinc-800 text-zinc-100 border border-zinc-700"
-              : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
-          )}
-        >
-          <Vibrate className="w-3.5 h-3.5" />
-          <span>{t("customizer.vibrationTab")}</span>
-        </button>
+      {/* Segmented Tabs */}
+      <div className="segmented-bar">
+        {[
+          { id: "display" as const, label: t("customizer.displayTab"), icon: Sliders },
+          { id: "audio" as const, label: t("customizer.audioTab"), icon: Volume2 },
+          { id: "vibration" as const, label: t("customizer.vibrationTab"), icon: Vibrate },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={clsx(
+                "segmented-item",
+                active ? "segmented-item-active" : "segmented-item-inactive"
+              )}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {activeTab === "display" && (
         <div className="space-y-4">
-          {/* Screen Timeout */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-              <Clock className="w-3.5 h-3.5 text-zinc-400" />
-              <span>{t("customizer.timeout")}</span>
-            </div>
-            <p className="text-xs text-zinc-400">
-              {t("customizer.timeoutDesc")} Current:{" "}
-              <strong className="text-zinc-200 font-mono">
-                {displaySettings?.timeout_seconds ?? "—"}s
-              </strong>
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {[15, 30, 60, 300, 600, 1800].map((sec) => (
-                <Button
-                  key={sec}
-                  size="sm"
-                  variant={displaySettings?.timeout_seconds === sec ? "primary" : "secondary"}
-                  onClick={() => handleSetTimeout(sec)}
-                  disabled={!activeSerial}
-                >
-                  {sec >= 60 ? `${sec / 60}m` : `${sec}s`}
-                </Button>
-              ))}
-              <Button
-                size="sm"
-                variant={displaySettings?.timeout_seconds === 86400 ? "primary" : "secondary"}
-                onClick={() => handleSetTimeout(86400)}
-                disabled={!activeSerial}
-              >
-                24h
-              </Button>
-            </div>
-          </div>
-
-          {/* Density (DPI) */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                <Maximize className="w-3.5 h-3.5 text-zinc-400" />
-                <span>{t("customizer.density")}</span>
+          {/* Screen Timeout & Density */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <section className="panel p-5 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                  <Clock className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>{t("customizer.timeout")}</span>
+                </div>
+                <span className="font-mono text-xs text-zinc-300 tabular-nums">
+                  {displaySettings ? `${displaySettings.timeout_seconds}s` : "—"}
+                </span>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={handleResetDpi}
-                disabled={!activeSerial}
-              >
-                {t("customizer.resetDensity")} ({displaySettings?.default_density_dpi ?? "—"})
-              </Button>
-            </div>
-            <p className="text-xs text-zinc-400">
-              {t("customizer.densityDesc")} Current:{" "}
-              <strong className="text-zinc-200 font-mono">
-                {displaySettings?.density_dpi ?? "—"} DPI
-              </strong>
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[280, 300, 320, 340, 360, 400].map((dpiVal) => (
+              <p className="text-[11.5px] text-zinc-500">{t("customizer.timeoutDesc")}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[15, 30, 60, 300, 600, 1800, 86400].map((sec) => (
+                  <Button
+                    key={sec}
+                    size="sm"
+                    variant={displaySettings?.timeout_seconds === sec ? "primary" : "secondary"}
+                    onClick={() => handleSetTimeout(sec)}
+                    disabled={!activeSerial}
+                  >
+                    {sec >= 3600 ? `${sec / 3600}h` : sec >= 60 ? `${sec / 60}m` : `${sec}s`}
+                  </Button>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel p-5 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                  <Maximize className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>{t("customizer.density")}</span>
+                </div>
                 <Button
-                  key={dpiVal}
                   size="sm"
-                  variant={displaySettings?.density_dpi === dpiVal ? "primary" : "secondary"}
-                  onClick={() => handleApplyDpi(dpiVal)}
+                  variant="ghost"
+                  onClick={handleResetDpi}
                   disabled={!activeSerial}
                 >
-                  {dpiVal} DPI
+                  Reset ({displaySettings?.default_density_dpi ?? "—"})
                 </Button>
-              ))}
-              <div className="flex items-center gap-1.5 ml-auto">
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[280, 300, 320, 340, 360, 400].map((dpiVal) => (
+                  <Button
+                    key={dpiVal}
+                    size="sm"
+                    variant={displaySettings?.density_dpi === dpiVal ? "primary" : "secondary"}
+                    onClick={() => handleApplyDpi(dpiVal)}
+                    disabled={!activeSerial}
+                  >
+                    {dpiVal}
+                  </Button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 pt-1">
                 <input
                   type="number"
                   min={120}
@@ -334,7 +367,7 @@ export const CustomizerView: React.FC = () => {
                   onChange={(e) => setCustomDpi(parseInt(e.target.value, 10) || 320)}
                   disabled={!activeSerial}
                   aria-label="Custom DPI"
-                  className="w-20 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs font-mono text-zinc-100"
+                  className="input-field font-mono w-24 py-1.5 tabular-nums"
                 />
                 <Button
                   size="sm"
@@ -342,18 +375,23 @@ export const CustomizerView: React.FC = () => {
                   onClick={() => handleApplyDpi(customDpi)}
                   disabled={!activeSerial}
                 >
-                  Apply
+                  Apply custom DPI
                 </Button>
               </div>
-            </div>
+            </section>
           </div>
 
-          {/* Font Scale & Brightness */}
+          {/* Sliders */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                <Type className="w-3.5 h-3.5 text-zinc-400" />
-                <span>{t("customizer.fontScale")}</span>
+            <section className="panel p-5 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                  <Type className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>{t("customizer.fontScale")}</span>
+                </div>
+                <span className="font-mono text-xs text-zinc-100 tabular-nums">
+                  {fontScale.toFixed(2)}x
+                </span>
               </div>
               <div className="flex items-center gap-3">
                 <input
@@ -365,11 +403,8 @@ export const CustomizerView: React.FC = () => {
                   onChange={(e) => setFontScale(parseFloat(e.target.value))}
                   disabled={!activeSerial}
                   aria-label={t("customizer.fontScale")}
-                  className="flex-1 accent-zinc-200 cursor-pointer"
+                  className="studio-slider flex-1"
                 />
-                <span className="font-mono text-xs font-semibold text-zinc-200 w-10 text-right">
-                  {fontScale.toFixed(2)}x
-                </span>
                 <Button
                   size="sm"
                   variant="primary"
@@ -379,12 +414,17 @@ export const CustomizerView: React.FC = () => {
                   Apply
                 </Button>
               </div>
-            </div>
+            </section>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-                <Sun className="w-3.5 h-3.5 text-zinc-400" />
-                <span>{t("customizer.manualBrightness")}</span>
+            <section className="panel p-5 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+                  <Sun className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>{t("customizer.manualBrightness")}</span>
+                </div>
+                <span className="font-mono text-xs text-zinc-100 tabular-nums">
+                  {brightness}/255
+                </span>
               </div>
               <div className="flex items-center gap-3">
                 <input
@@ -396,11 +436,8 @@ export const CustomizerView: React.FC = () => {
                   onChange={(e) => setBrightness(parseInt(e.target.value, 10))}
                   disabled={!activeSerial}
                   aria-label={t("customizer.manualBrightness")}
-                  className="flex-1 accent-zinc-200 cursor-pointer"
+                  className="studio-slider flex-1"
                 />
-                <span className="font-mono text-xs font-semibold text-zinc-200 w-10 text-right">
-                  {brightness}
-                </span>
                 <Button
                   size="sm"
                   variant="primary"
@@ -410,244 +447,136 @@ export const CustomizerView: React.FC = () => {
                   Apply
                 </Button>
               </div>
-            </div>
+            </section>
           </div>
 
-          {/* Toggles Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="bg-zinc-900 border border-zinc-800 rounded-xl p-3.5 flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-xs font-medium text-zinc-200">{t("customizer.aod")}</div>
-                <div className="text-[11px] text-zinc-500">Keep watchface visible</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={displaySettings?.aod_enabled ?? false}
-                onChange={() =>
-                  handleToggleDisplaySetting("aod_enabled", "apply_aod", "Always-On Display")
-                }
-                disabled={!activeSerial || !displaySettings}
-                className="w-4 h-4 rounded text-zinc-100 focus:ring-zinc-400 bg-zinc-950 border-zinc-700 cursor-pointer"
-              />
-            </label>
-
-            <label className="bg-zinc-900 border border-zinc-800 rounded-xl p-3.5 flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-xs font-medium text-zinc-200">
-                  {t("customizer.autoBrightness")}
+          {/* Unified Toggles Panel */}
+          <section className="panel divide-y divide-line-subtle">
+            {displayToggles.map((item) => (
+              <div key={item.key} className="px-5 py-3.5 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-[13px] font-medium text-zinc-100">{item.label}</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">{item.hint}</div>
                 </div>
-                <div className="text-[11px] text-zinc-500">Ambient light sensor</div>
+                <ToggleSwitch
+                  checked={displaySettings?.[item.key] ?? false}
+                  onChange={() =>
+                    handleToggleDisplaySetting(item.key, item.command, item.label)
+                  }
+                  disabled={!activeSerial || !displaySettings}
+                  label={item.label}
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={displaySettings?.auto_brightness_enabled ?? false}
-                onChange={() =>
-                  handleToggleDisplaySetting(
-                    "auto_brightness_enabled",
-                    "apply_auto_brightness",
-                    "Auto Brightness"
-                  )
-                }
-                disabled={!activeSerial || !displaySettings}
-                className="w-4 h-4 rounded text-zinc-100 focus:ring-zinc-400 bg-zinc-950 border-zinc-700 cursor-pointer"
-              />
-            </label>
-
-            <label className="bg-zinc-900 border border-zinc-800 rounded-xl p-3.5 flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-xs font-medium text-zinc-200">
-                  {t("customizer.theaterMode")}
-                </div>
-                <div className="text-[11px] text-zinc-500">Silence screen and tilt-to-wake</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={displaySettings?.theater_mode_enabled ?? false}
-                onChange={() =>
-                  handleToggleDisplaySetting(
-                    "theater_mode_enabled",
-                    "apply_theater_mode",
-                    "Theater Mode"
-                  )
-                }
-                disabled={!activeSerial || !displaySettings}
-                className="w-4 h-4 rounded text-zinc-100 focus:ring-zinc-400 bg-zinc-950 border-zinc-700 cursor-pointer"
-              />
-            </label>
-
-            <label className="bg-zinc-900 border border-zinc-800 rounded-xl p-3.5 flex items-center justify-between cursor-pointer">
-              <div>
-                <div className="text-xs font-medium text-zinc-200">
-                  {t("customizer.devOptions")}
-                </div>
-                <div className="text-[11px] text-zinc-500">Show in watch settings</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={displaySettings?.dev_options_enabled ?? false}
-                onChange={() =>
-                  handleToggleDisplaySetting(
-                    "dev_options_enabled",
-                    "apply_dev_options",
-                    "Developer Options"
-                  )
-                }
-                disabled={!activeSerial || !displaySettings}
-                className="w-4 h-4 rounded text-zinc-100 focus:ring-zinc-400 bg-zinc-950 border-zinc-700 cursor-pointer"
-              />
-            </label>
-          </div>
+            ))}
+          </section>
         </div>
       )}
 
       {activeTab === "audio" && (
         <div className="space-y-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-            <h3 className="text-xs font-semibold text-zinc-200">{t("customizer.uploadAudio")}</h3>
-            <p className="text-xs text-zinc-400">
-              Upload MP3/OGG/WAV/M4A sound files to watch folders and index them so you can select
-              them in your watch sound settings.
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Button
-                variant="secondary"
-                className="h-20 flex-col gap-1.5"
-                onClick={() => handleUploadAudio("ringtone")}
-                disabled={!activeSerial}
-              >
-                <Bell className="w-4 h-4 text-zinc-300" />
-                <span className="text-xs font-medium">{t("customizer.ringtone")}</span>
-                <span className="text-[10px] text-zinc-500">/sdcard/Ringtones</span>
-              </Button>
-
-              <Button
-                variant="secondary"
-                className="h-20 flex-col gap-1.5"
-                onClick={() => handleUploadAudio("notification")}
-                disabled={!activeSerial}
-              >
-                <Volume2 className="w-4 h-4 text-zinc-300" />
-                <span className="text-xs font-medium">{t("customizer.notification")}</span>
-                <span className="text-[10px] text-zinc-500">/sdcard/Notifications</span>
-              </Button>
-
-              <Button
-                variant="secondary"
-                className="h-20 flex-col gap-1.5"
-                onClick={() => handleUploadAudio("alarm")}
-                disabled={!activeSerial}
-              >
-                <Clock className="w-4 h-4 text-zinc-300" />
-                <span className="text-xs font-medium">{t("customizer.alarm")}</span>
-                <span className="text-[10px] text-zinc-500">/sdcard/Alarms</span>
-              </Button>
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h3 className="text-xs font-semibold text-zinc-200">
+                  {t("customizer.uploadAudio")}
+                </h3>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  Push MP3, OGG, WAV, or M4A tones and register them with the watch media store.
+                </p>
+              </div>
             </div>
 
-            {audioSettings && (
-              <div className="pt-2 border-t border-zinc-800 space-y-1 text-[11px] font-mono text-zinc-400">
-                <div className="truncate">
-                  {t("customizer.ringtone")}: {audioSettings.ringtone_uri || "Default"}
-                </div>
-                <div className="truncate">
-                  {t("customizer.notification")}: {audioSettings.notification_uri || "Default"}
-                </div>
-                <div className="truncate">
-                  {t("customizer.alarm")}: {audioSettings.alarm_uri || "Default"}
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-line-subtle">
+              {[
+                {
+                  category: "ringtone",
+                  label: t("customizer.ringtone"),
+                  dir: "/sdcard/Ringtones",
+                  icon: Bell,
+                },
+                {
+                  category: "notification",
+                  label: t("customizer.notification"),
+                  dir: "/sdcard/Notifications",
+                  icon: Volume2,
+                },
+                {
+                  category: "alarm",
+                  label: t("customizer.alarm"),
+                  dir: "/sdcard/Alarms",
+                  icon: Clock,
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.category}
+                    type="button"
+                    disabled={!activeSerial}
+                    onClick={() => handleUploadAudio(item.category)}
+                    className="p-6 flex flex-col items-center text-center gap-2 hover:bg-white/[0.03] disabled:opacity-40 disabled:cursor-not-allowed transition-colors group"
+                  >
+                    <div className="w-10 h-10 rounded-2xl bg-white/[0.04] border border-line flex items-center justify-center text-zinc-300 group-hover:text-white group-hover:border-line-strong transition-colors">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="text-xs font-semibold text-zinc-100">{item.label}</div>
+                    <div className="text-[10.5px] font-mono text-zinc-500">{item.dir}</div>
+                    <span className="inline-flex items-center gap-1 text-[10.5px] text-zinc-400 mt-1 group-hover:text-zinc-200">
+                      <Upload className="w-3 h-3" /> Upload file
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {audioSettings && (
+            <section className="panel divide-y divide-line-subtle">
+              <div className="panel-header">
+                <span className="section-kicker">Current Active Sound URIs</span>
               </div>
-            )}
-          </div>
+              {[
+                { label: t("customizer.ringtone"), value: audioSettings.ringtone_uri },
+                { label: t("customizer.notification"), value: audioSettings.notification_uri },
+                { label: t("customizer.alarm"), value: audioSettings.alarm_uri },
+              ].map((row) => (
+                <div key={row.label} className="px-5 py-3 flex items-center justify-between gap-4">
+                  <span className="text-xs text-zinc-400 shrink-0">{row.label}</span>
+                  <span className="text-[11px] font-mono text-zinc-200 truncate select-text">
+                    {row.value || "System default"}
+                  </span>
+                </div>
+              ))}
+            </section>
+          )}
         </div>
       )}
 
       {activeTab === "vibration" && (
-        <div className="space-y-3">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-            <h3 className="text-xs font-semibold text-zinc-200">{t("customizer.vibrationTab")}</h3>
-
-            <div className="space-y-2">
-              <label className="flex items-center justify-between p-3 bg-zinc-950/60 rounded-lg border border-zinc-800 cursor-pointer">
-                <div className="flex items-center gap-2.5">
-                  <Vibrate className="w-4 h-4 text-zinc-400" />
-                  <div>
-                    <div className="text-xs font-medium text-zinc-200">
-                      {t("customizer.ringtoneVib")}
-                    </div>
-                    <div className="text-[11px] text-zinc-500">Vibrate during incoming call ring</div>
+        <section className="panel divide-y divide-line-subtle">
+          {vibToggles.map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.key} className="px-5 py-4 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-white/[0.04] border border-line flex items-center justify-center text-zinc-400 shrink-0">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-zinc-100">{item.label}</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">{item.hint}</div>
                   </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={audioSettings?.ringtone_vibration ?? false}
-                  onChange={() =>
-                    handleToggleAudioSetting(
-                      "ringtone_vibration",
-                      "apply_ringtone_vibration",
-                      "Call vibration"
-                    )
-                  }
+                <ToggleSwitch
+                  checked={audioSettings?.[item.key] ?? false}
+                  onChange={() => handleToggleAudioSetting(item.key, item.command, item.label)}
                   disabled={!activeSerial || !audioSettings}
-                  className="w-4 h-4 rounded text-zinc-100 focus:ring-zinc-400 bg-zinc-950 border-zinc-700 cursor-pointer"
+                  label={item.label}
                 />
-              </label>
-
-              <label className="flex items-center justify-between p-3 bg-zinc-950/60 rounded-lg border border-zinc-800 cursor-pointer">
-                <div className="flex items-center gap-2.5">
-                  <Bell className="w-4 h-4 text-zinc-400" />
-                  <div>
-                    <div className="text-xs font-medium text-zinc-200">
-                      {t("customizer.notifVib")}
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Vibrate when notifications arrive
-                    </div>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={audioSettings?.notification_vibration ?? false}
-                  onChange={() =>
-                    handleToggleAudioSetting(
-                      "notification_vibration",
-                      "apply_notification_vibration",
-                      "Notification vibration"
-                    )
-                  }
-                  disabled={!activeSerial || !audioSettings}
-                  className="w-4 h-4 rounded text-zinc-100 focus:ring-zinc-400 bg-zinc-950 border-zinc-700 cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between p-3 bg-zinc-950/60 rounded-lg border border-zinc-800 cursor-pointer">
-                <div className="flex items-center gap-2.5">
-                  <Sliders className="w-4 h-4 text-zinc-400" />
-                  <div>
-                    <div className="text-xs font-medium text-zinc-200">
-                      {t("customizer.hapticFeedback")}
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Haptic vibration on touches and button presses
-                    </div>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={audioSettings?.haptic_feedback ?? false}
-                  onChange={() =>
-                    handleToggleAudioSetting(
-                      "haptic_feedback",
-                      "apply_haptic_feedback",
-                      "Haptic feedback"
-                    )
-                  }
-                  disabled={!activeSerial || !audioSettings}
-                  className="w-4 h-4 rounded text-zinc-100 focus:ring-zinc-400 bg-zinc-950 border-zinc-700 cursor-pointer"
-                />
-              </label>
-            </div>
-          </div>
-        </div>
+              </div>
+            );
+          })}
+        </section>
       )}
     </div>
   );

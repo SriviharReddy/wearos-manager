@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useDeviceStore } from "@/store/useDeviceStore";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/common/Button";
+import { ToggleSwitch } from "@/components/common/ToggleSwitch";
 import { invoke } from "@tauri-apps/api/core";
 import { useLogStore } from "@/store/useLogStore";
 import { AnimationScales } from "@/types/adb";
@@ -76,7 +77,7 @@ export const OptimizerView: React.FC = () => {
         package: null,
       });
       useLogStore.getState().addLog("success", `Dexopt compilation finished: ${res}`);
-      setDexoptMessage("ART Dexopt optimization completed successfully!");
+      setDexoptMessage("ART Dexopt optimization completed successfully.");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       useLogStore.getState().addLog("error", `Dexopt failed: ${msg}`);
@@ -146,74 +147,62 @@ export const OptimizerView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <div className="view-container">
       <div>
-        <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
+        <h2 className="text-lg font-semibold text-zinc-50 tracking-tight">
           {t("optimizer.title")}
         </h2>
         <p className="text-xs text-zinc-400 mt-0.5">{t("optimizer.description")}</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-            <Gauge className="w-3.5 h-3.5 text-zinc-400" />
-            <span>{t("optimizer.animTitle")}</span>
+        {/* Animation Speed */}
+        <section className="panel p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+                <Gauge className="w-4 h-4 text-zinc-400" />
+                <span>{t("optimizer.animTitle")}</span>
+              </div>
+              <span className="font-mono text-xs text-zinc-200 tabular-nums">
+                {animScales?.window_animation_scale ?? "—"}x
+              </span>
+            </div>
+            <p className="text-[11.5px] text-zinc-500">{t("optimizer.animDesc")}</p>
           </div>
-          <p className="text-xs text-zinc-400">
-            {t("optimizer.animDesc")} Current:{" "}
-            <strong className="text-zinc-200 font-mono">
-              {animScales?.window_animation_scale ?? "—"}x
-            </strong>
-          </p>
 
           <div className="grid grid-cols-2 gap-2">
-            <Button
-              variant={animScales?.window_animation_scale === 1.0 ? "primary" : "secondary"}
-              size="sm"
-              onClick={() => handleSetAnimationScale(1.0)}
-              disabled={!activeSerial}
-            >
-              {t("optimizer.animNormal")}
-            </Button>
-            <Button
-              variant={animScales?.window_animation_scale === 0.5 ? "primary" : "secondary"}
-              size="sm"
-              onClick={() => handleSetAnimationScale(0.5)}
-              disabled={!activeSerial}
-            >
-              {t("optimizer.animDouble")}
-            </Button>
-            <Button
-              variant={animScales?.window_animation_scale === 0.25 ? "primary" : "secondary"}
-              size="sm"
-              onClick={() => handleSetAnimationScale(0.25)}
-              disabled={!activeSerial}
-            >
-              {t("optimizer.animFast")}
-            </Button>
-            <Button
-              variant={animScales?.window_animation_scale === 0.0 ? "primary" : "secondary"}
-              size="sm"
-              onClick={() => handleSetAnimationScale(0.0)}
-              disabled={!activeSerial}
-            >
-              {t("optimizer.animOff")}
-            </Button>
+            {[
+              { value: 1.0, label: t("optimizer.animNormal") },
+              { value: 0.5, label: t("optimizer.animDouble") },
+              { value: 0.25, label: t("optimizer.animFast") },
+              { value: 0.0, label: t("optimizer.animOff") },
+            ].map((opt) => (
+              <Button
+                key={opt.value}
+                variant={animScales?.window_animation_scale === opt.value ? "primary" : "secondary"}
+                size="sm"
+                onClick={() => handleSetAnimationScale(opt.value)}
+                disabled={!activeSerial}
+              >
+                {opt.label}
+              </Button>
+            ))}
           </div>
-        </div>
+        </section>
 
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200 mb-1">
-              <Trash2 className="w-3.5 h-3.5 text-zinc-400" />
+        {/* Cache Cleaner */}
+        <section className="panel p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+              <Trash2 className="w-4 h-4 text-zinc-400" />
               <span>{t("optimizer.cacheTitle")}</span>
             </div>
-            <p className="text-xs text-zinc-400">{t("optimizer.cacheDesc")}</p>
+            <p className="text-[11.5px] text-zinc-500">{t("optimizer.cacheDesc")}</p>
           </div>
 
           {cleanMessage && (
-            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/40 text-emerald-300 text-xs">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/[0.08] border border-emerald-500/[0.2] text-emerald-300 text-xs">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
               <span>{cleanMessage}</span>
             </div>
@@ -228,19 +217,22 @@ export const OptimizerView: React.FC = () => {
           >
             {t("optimizer.cleanCacheBtn")}
           </Button>
-        </div>
+        </section>
 
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
-            <Cpu className="w-3.5 h-3.5 text-zinc-400" />
-            <span>{t("optimizer.dexoptTitle")}</span>
+        {/* ART Dexopt */}
+        <section className="panel p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+              <Cpu className="w-4 h-4 text-zinc-400" />
+              <span>{t("optimizer.dexoptTitle")}</span>
+            </div>
+            <p className="text-[11.5px] text-zinc-500 leading-relaxed">
+              {t("optimizer.dexoptDesc")} Full AOT compilation can take several minutes on a watch.
+            </p>
           </div>
-          <p className="text-xs text-zinc-400">
-            {t("optimizer.dexoptDesc")} Full AOT compilation can take several minutes on a watch.
-          </p>
 
           {dexoptMessage && (
-            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-800/40 text-emerald-300 text-xs">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/[0.08] border border-emerald-500/[0.2] text-emerald-300 text-xs">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
               <span>{dexoptMessage}</span>
             </div>
@@ -256,7 +248,7 @@ export const OptimizerView: React.FC = () => {
               leftIcon={<Zap className="w-3.5 h-3.5" />}
               className="flex-1"
             >
-              {t("optimizer.dexoptSpeed")}
+              Speed Profile
             </Button>
             <Button
               variant="secondary"
@@ -266,47 +258,50 @@ export const OptimizerView: React.FC = () => {
               disabled={!activeSerial || dexoptMode !== null}
               className="flex-1"
             >
-              {t("optimizer.dexoptAll")}
+              Full AOT
             </Button>
           </div>
-        </div>
+        </section>
 
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200 mb-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-zinc-400" />
+        {/* Battery & OEM Tweaks */}
+        <section className="panel p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+              <ShieldCheck className="w-4 h-4 text-zinc-400" />
               <span>{t("optimizer.oemTweaks")}</span>
             </div>
-            <p className="text-xs text-zinc-400">
+            <p className="text-[11.5px] text-zinc-500 leading-relaxed">
               Disables unused background services (Bixby wakeup, retail loops, OEM analytics) to
               extend battery life.
             </p>
           </div>
 
-          <label className="flex items-center justify-between p-2.5 bg-zinc-950/60 rounded-lg border border-zinc-800 cursor-pointer">
-            <span className="flex items-center gap-2 text-xs text-zinc-300">
-              <BatteryCharging className="w-3.5 h-3.5 text-zinc-400" />
-              {t("optimizer.adaptiveBattery")}
-            </span>
-            <input
-              type="checkbox"
-              checked={adaptiveEnabled}
-              onChange={handleToggleAdaptiveBattery}
-              disabled={!activeSerial}
-              className="w-4 h-4 rounded bg-zinc-950 border-zinc-700"
-            />
-          </label>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between py-2 border-y border-line-subtle">
+              <span className="flex items-center gap-2 text-xs text-zinc-300">
+                <BatteryCharging className="w-3.5 h-3.5 text-zinc-500" />
+                {t("optimizer.adaptiveBattery")}
+              </span>
+              <ToggleSwitch
+                checked={adaptiveEnabled}
+                onChange={handleToggleAdaptiveBattery}
+                disabled={!activeSerial}
+                label={t("optimizer.adaptiveBattery")}
+              />
+            </div>
 
-          <Button
-            variant="secondary"
-            onClick={handleApplyWatchOptimizations}
-            isLoading={isOptimizing}
-            disabled={!activeSerial}
-            leftIcon={<Zap className="w-3.5 h-3.5 text-zinc-400" />}
-          >
-            {t("optimizer.applyTweaks")}
-          </Button>
-        </div>
+            <Button
+              variant="secondary"
+              className="w-full"
+              onClick={handleApplyWatchOptimizations}
+              isLoading={isOptimizing}
+              disabled={!activeSerial}
+              leftIcon={<Zap className="w-3.5 h-3.5 text-zinc-400" />}
+            >
+              {t("optimizer.applyTweaks")}
+            </Button>
+          </div>
+        </section>
       </div>
     </div>
   );

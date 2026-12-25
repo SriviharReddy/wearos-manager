@@ -1,6 +1,6 @@
 import React from "react";
 import { DeviceInfo } from "@/types/adb";
-import { Watch, Wifi, Cpu, Layers, Maximize, Hash } from "lucide-react";
+import { Badge } from "@/components/common/Badge";
 import { useTranslation } from "react-i18next";
 
 interface DeviceCardProps {
@@ -10,77 +10,78 @@ interface DeviceCardProps {
 export const DeviceCard: React.FC<DeviceCardProps> = ({ info }) => {
   const { t } = useTranslation();
 
-  const details = [
+  const specs = [
     {
       label: t("dashboard.osVersion"),
-      value: `Android ${info.android_version} (API ${info.sdk_level})`,
-      icon: Cpu,
+      value: `Android ${info.android_version}`,
+      sub: `API ${info.sdk_level}`,
     },
     {
       label: t("dashboard.wearVersion"),
       value: info.wearos_version || "Unknown",
-      icon: Layers,
+      sub: "Platform",
     },
     {
       label: t("dashboard.screen"),
-      value: `${info.resolution} (${info.density} DPI)`,
-      icon: Maximize,
+      value: info.resolution,
+      sub: `${info.density} DPI`,
     },
     {
       label: t("dashboard.ipAddress"),
       value: info.ip_address || "Unavailable",
-      icon: Wifi,
+      sub: "Local network",
+      mono: true,
     },
     {
       label: t("dashboard.serial"),
       value: info.serial,
-      icon: Hash,
+      sub: "ADB transport",
+      mono: true,
     },
     {
       label: t("dashboard.build"),
       value: info.build_number,
-      icon: Watch,
+      sub: "Firmware",
+      mono: true,
     },
   ];
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm">
-      <div className="flex items-center gap-3 pb-3.5 border-b border-zinc-800">
-        <div className="p-2.5 bg-zinc-800 border border-zinc-700/80 rounded-lg text-zinc-100">
-          <Watch className="w-5 h-5" />
-        </div>
+    <div className="flex flex-col justify-between h-full">
+      {/* Device identity header */}
+      <div className="flex items-start justify-between gap-4 pb-5 border-b border-line-subtle">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-zinc-100 tracking-tight truncate">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="text-xl font-semibold text-zinc-50 tracking-tight truncate">
               {info.manufacturer} {info.model}
             </h2>
-            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-950/60 border border-emerald-500/40 text-emerald-400 shrink-0">
-              Online
-            </span>
+            <Badge variant="success" dot>
+              Connected
+            </Badge>
           </div>
-          <p className="text-xs text-zinc-400 mt-0.5">Connected via ADB</p>
+          <p className="text-xs text-zinc-500 mt-1 font-mono truncate select-text">
+            {info.serial}
+          </p>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-3">
-        {details.map((item) => {
-          const Icon = item.icon;
-          return (
-            <div
-              key={item.label}
-              className="p-2.5 rounded-lg bg-zinc-950/60 border border-zinc-800/80 flex flex-col justify-between min-w-0"
+      {/* Clean hairline spec ledger (zero nested card boxes) */}
+      <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-5 pt-5">
+        {specs.map((item) => (
+          <div key={item.label} className="min-w-0">
+            <dt className="section-kicker">{item.label}</dt>
+            <dd
+              className={`mt-1 text-[13px] font-medium text-zinc-100 truncate select-text tabular-nums ${
+                item.mono ? "font-mono text-[12px]" : ""
+              }`}
+              title={item.value}
             >
-              <div className="flex items-center gap-1.5 text-zinc-400 text-xs mb-1">
-                <Icon className="w-3 h-3 text-zinc-400 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </div>
-              <span className="font-medium text-zinc-200 text-xs truncate select-text">
-                {item.value}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+              {item.value}
+            </dd>
+            <div className="text-[11px] text-zinc-500 mt-0.5 truncate">{item.sub}</div>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 };

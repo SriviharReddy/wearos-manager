@@ -4,6 +4,8 @@ import { useDeviceStore } from "@/store/useDeviceStore";
 import { useLogStore } from "@/store/useLogStore";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/common/Button";
+import { Badge } from "@/components/common/Badge";
+import { ToggleSwitch } from "@/components/common/ToggleSwitch";
 import { formatBytes } from "@/utils/format";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -43,7 +45,6 @@ export const SideloadView: React.FC = () => {
     fetchBundledApks();
   }, [fetchBundledApks]);
 
-  // Use Tauri v2 native drag-and-drop events so we receive real filesystem paths.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
@@ -116,44 +117,54 @@ export const SideloadView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-5 space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <div className="view-container">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
+          <h2 className="text-lg font-semibold text-zinc-50 tracking-tight">
             {t("sideload.title")}
           </h2>
           <p className="text-xs text-zinc-400 mt-0.5">{t("sideload.description")}</p>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer shrink-0">
-          <input
-            type="checkbox"
+        <label
+          htmlFor="grant-perms-toggle"
+          className="flex items-center gap-2.5 text-xs text-zinc-400 cursor-pointer shrink-0 select-none"
+        >
+          <span>Auto-grant permissions (-g)</span>
+          <ToggleSwitch
+            id="grant-perms-toggle"
             checked={grantPermissionsOnInstall}
-            onChange={(e) => setGrantPermissionsOnInstall(e.target.checked)}
-            className="w-3.5 h-3.5 rounded bg-zinc-950 border-zinc-700"
+            onChange={setGrantPermissionsOnInstall}
+            label="Auto-grant runtime permissions"
           />
-          <span>Auto-grant runtime permissions (-g)</span>
         </label>
       </div>
 
-      {/* Drop Zone (avoid nested clickable elements by making only the browse button trigger the dialog, or button styled card) */}
+      {/* Tactile Drop Zone */}
       <div
         className={clsx(
-          "border border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center transition-all",
+          "rounded-2xl border border-dashed px-6 py-10 flex flex-col items-center justify-center text-center transition-all duration-200",
           isDragging
-            ? "border-zinc-300 bg-zinc-800/50"
-            : "border-zinc-800 hover:border-zinc-700 bg-zinc-900/60"
+            ? "border-sky-400/70 bg-sky-500/[0.06] scale-[1.005]"
+            : "border-white/[0.12] bg-surface/80 hover:border-white/[0.2]"
         )}
       >
-        <div className="p-3 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 mb-2">
-          <Upload className="w-6 h-6" />
+        <div
+          className={clsx(
+            "w-12 h-12 rounded-2xl border flex items-center justify-center mb-3 transition-colors",
+            isDragging
+              ? "bg-sky-500/[0.15] border-sky-400/40 text-sky-300"
+              : "bg-white/[0.04] border-line text-zinc-300"
+          )}
+        >
+          <Upload className="w-5 h-5" />
         </div>
-        <h3 className="text-xs font-semibold text-zinc-200">{t("sideload.dropzoneText")}</h3>
-        <p className="text-[11px] text-zinc-500 mt-0.5 mb-3">
-          Single or batch APK installation (*.apk)
+        <h3 className="text-[13px] font-medium text-zinc-100">{t("sideload.dropzoneText")}</h3>
+        <p className="text-[11px] text-zinc-500 mt-1 mb-4">
+          Single or batch Android package installation (*.apk)
         </p>
         <Button
-          variant="secondary"
+          variant="primary"
           size="sm"
           onClick={handleBrowseFiles}
           leftIcon={<FileCode className="w-3.5 h-3.5" />}
@@ -162,15 +173,14 @@ export const SideloadView: React.FC = () => {
         </Button>
       </div>
 
-      {/* Queue Section */}
+      {/* Queue */}
       {sideloadQueue.length > 0 && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
+        <section className="panel">
+          <div className="panel-header">
             <div className="flex items-center gap-2">
-              <Package className="w-4 h-4 text-zinc-400" />
-              <h3 className="text-xs font-semibold text-zinc-200">
-                {t("sideload.queueTitle")} ({sideloadQueue.length})
-              </h3>
+              <Package className="w-3.5 h-3.5 text-zinc-500" />
+              <h3 className="text-xs font-semibold text-zinc-200">{t("sideload.queueTitle")}</h3>
+              <Badge>{sideloadQueue.length}</Badge>
             </div>
             <div className="flex items-center gap-2">
               <Button
@@ -194,19 +204,19 @@ export const SideloadView: React.FC = () => {
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="divide-y divide-line-subtle">
             {sideloadQueue.map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-zinc-950/60 border border-zinc-800"
+                className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-white/[0.02] transition-colors"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <FileCode className="w-4 h-4 text-zinc-400 shrink-0" />
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-white/[0.04] border border-line flex items-center justify-center text-zinc-400 shrink-0">
+                    <FileCode className="w-4 h-4" />
+                  </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-zinc-200 truncate">
-                      {item.name}
-                    </div>
-                    <div className="text-[10px] font-mono text-zinc-500 truncate">
+                    <div className="text-xs font-medium text-zinc-100 truncate">{item.name}</div>
+                    <div className="text-[10.5px] font-mono text-zinc-500 truncate mt-0.5 tabular-nums">
                       {item.filePath}
                       {item.sizeBytes > 0 ? ` · ${formatBytes(item.sizeBytes)}` : ""}
                     </div>
@@ -215,30 +225,31 @@ export const SideloadView: React.FC = () => {
 
                 <div className="flex items-center gap-2.5 shrink-0">
                   {item.status === "pending" && (
-                    <span className="flex items-center gap-1 text-[11px] text-zinc-400">
-                      <Clock className="w-3 h-3" />
+                    <Badge>
+                      <Clock className="w-2.5 h-2.5" />
                       {t("sideload.statusPending")}
-                    </span>
+                    </Badge>
                   )}
                   {item.status === "installing" && (
-                    <span className="flex items-center gap-1 text-[11px] text-blue-400 animate-pulse">
-                      <Download className="w-3 h-3" />
+                    <Badge variant="info">
+                      <Download className="w-2.5 h-2.5 animate-pulse" />
                       {t("sideload.statusInstalling")}
-                    </span>
+                    </Badge>
                   )}
                   {item.status === "success" && (
-                    <span className="flex items-center gap-1 text-[11px] text-emerald-400">
-                      <CheckCircle className="w-3 h-3" />
+                    <Badge variant="success">
+                      <CheckCircle className="w-2.5 h-2.5" />
                       {t("sideload.statusSuccess")}
-                    </span>
+                    </Badge>
                   )}
                   {item.status === "error" && (
-                    <span
-                      className="flex items-center gap-1 text-[11px] text-red-400 truncate max-w-xs"
-                      title={item.errorMessage}
-                    >
-                      <XCircle className="w-3 h-3 shrink-0" />
-                      {item.errorMessage || t("sideload.statusFailed")}
+                    <span title={item.errorMessage}>
+                      <Badge variant="danger" className="max-w-[200px] truncate">
+                        <XCircle className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">
+                          {item.errorMessage || t("sideload.statusFailed")}
+                        </span>
+                      </Badge>
                     </span>
                   )}
 
@@ -257,46 +268,52 @@ export const SideloadView: React.FC = () => {
                     type="button"
                     onClick={() => removeFromQueue(item.id)}
                     disabled={item.status === "installing"}
-                    className="p-1 rounded text-zinc-500 hover:text-red-400 disabled:opacity-40 transition-colors"
+                    className="p-1.5 rounded-lg text-zinc-600 hover:text-rose-400 hover:bg-white/[0.05] disabled:opacity-40 transition-colors"
                     aria-label={`Remove ${item.name}`}
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Bundled Companion APKs */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 shadow-sm space-y-3">
-        <div>
-          <h3 className="text-xs font-semibold text-zinc-200">{t("sideload.bundledTitle")}</h3>
-          <p className="text-[11px] text-zinc-400 mt-0.5">{t("sideload.bundledDesc")}</p>
+      {/* Companion APKs */}
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3 className="text-xs font-semibold text-zinc-200">{t("sideload.bundledTitle")}</h3>
+            <p className="text-[11px] text-zinc-500 mt-0.5">{t("sideload.bundledDesc")}</p>
+          </div>
+          <Badge>{bundledApks.length}</Badge>
         </div>
 
         {bundledApks.length === 0 ? (
-          <div className="text-xs text-zinc-500 italic py-4 text-center">
-            No companion APKs found in Sideload_apks directory.
+          <div className="text-xs text-zinc-500 py-8 text-center">
+            No companion APKs found in <span className="font-mono text-zinc-400">Sideload_apks</span>{" "}
+            directory.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 divide-y md:divide-y-0 md:gap-px bg-line-subtle">
             {bundledApks.map((apk) => (
               <div
                 key={apk.path}
-                className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 flex flex-col justify-between hover:border-zinc-700 transition-colors"
+                className="p-4 bg-surface flex flex-col justify-between gap-3 hover:bg-surface-elevated transition-colors"
               >
-                <div className="flex items-start gap-2.5 mb-2.5">
-                  <div className="p-2 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-300 shrink-0">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-white/[0.04] border border-line flex items-center justify-center text-zinc-300 shrink-0">
                     <FileCode className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-xs font-semibold text-zinc-200 truncate">{apk.name}</h4>
-                    <p className="text-[10px] font-mono text-zinc-400 truncate mt-0.5">
+                    <h4 className="text-xs font-semibold text-zinc-100 truncate">{apk.name}</h4>
+                    <p className="text-[10.5px] font-mono text-zinc-500 truncate mt-0.5">
                       {apk.file_name}
                     </p>
-                    <span className="text-[10px] text-zinc-500">{formatBytes(apk.size_bytes)}</span>
+                    <span className="text-[10.5px] font-mono text-zinc-500 tabular-nums">
+                      {formatBytes(apk.size_bytes)}
+                    </span>
                   </div>
                 </div>
 
@@ -314,7 +331,7 @@ export const SideloadView: React.FC = () => {
             ))}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };
