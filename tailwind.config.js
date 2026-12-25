@@ -8,50 +8,51 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: {
-          DEFAULT: "#09090b",
-          secondary: "#121215",
-          tertiary: "#18181b",
-        },
+        canvas: "#0a0a0c",
         surface: {
-          DEFAULT: "#121215",
-          elevated: "#18181b",
-          hover: "#222226",
-          border: "#27272a",
+          DEFAULT: "#111114",
+          elevated: "#16161a",
+          hover: "#1c1c21",
+          pressed: "#222228",
         },
-        brand: {
-          50: "#eff6ff",
-          100: "#dbeafe",
-          400: "#60a5fa",
-          500: "#3b82f6",
-          600: "#2563eb",
+        line: {
+          DEFAULT: "rgba(255, 255, 255, 0.07)",
+          strong: "rgba(255, 255, 255, 0.13)",
+          subtle: "rgba(255, 255, 255, 0.045)",
         },
         accent: {
-          blue: "#3b82f6",
-          emerald: "#10b981",
+          emerald: "#22c55e",
+          mint: "#34d399",
+          sky: "#38bdf8",
           amber: "#f59e0b",
           rose: "#f43f5e",
-          purple: "#a855f7",
-        }
+        },
       },
       fontFamily: {
         sans: [
+          "Inter",
           "-apple-system",
           "BlinkMacSystemFont",
+          "Segoe UI Variable",
           "Segoe UI",
-          "Inter",
           "system-ui",
-          "sans-serif"
+          "sans-serif",
         ],
         mono: [
           "JetBrains Mono",
-          "SF Mono",
           "Cascadia Code",
+          "SF Mono",
           "Consolas",
-          "monospace"
+          "ui-monospace",
+          "monospace",
         ],
-      }
+      },
+      boxShadow: {
+        panel: "inset 0 1px 0 0 rgba(255,255,255,0.045), 0 1px 2px 0 rgba(0,0,0,0.4)",
+        elevated: "inset 0 1px 0 0 rgba(255,255,255,0.06), 0 8px 30px -8px rgba(0,0,0,0.65)",
+        control: "inset 0 1px 0 0 rgba(255,255,255,0.06), 0 1px 1px 0 rgba(0,0,0,0.3)",
+      },
     },
   },
   plugins: [],
-}
+};

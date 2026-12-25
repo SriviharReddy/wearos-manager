@@ -53,23 +53,23 @@ export const Modal: React.FC<ModalProps> = ({
       aria-describedby={description ? descId : undefined}
     >
       <div
-        className="fixed inset-0 bg-black/80 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/70 backdrop-blur-md transition-opacity"
         onClick={onClose}
       />
 
       <div
         className={clsx(
-          "relative w-full bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] z-10",
+          "modal-enter relative w-full bg-surface-elevated border border-line-strong rounded-2xl shadow-elevated overflow-hidden flex flex-col max-h-[90vh] z-10",
           widthStyles[maxWidth]
         )}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800/80">
-          <div>
-            <h3 id={titleId} className="text-sm font-semibold text-zinc-100">
+        <div className="flex items-start justify-between px-5 py-4 border-b border-line-subtle">
+          <div className="pr-4">
+            <h3 id={titleId} className="text-sm font-semibold text-zinc-100 tracking-tight">
               {title}
             </h3>
             {description && (
-              <p id={descId} className="text-xs text-zinc-400 mt-0.5">
+              <p id={descId} className="text-xs text-zinc-400 mt-1 leading-relaxed">
                 {description}
               </p>
             )}
@@ -78,7 +78,7 @@ export const Modal: React.FC<ModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1 rounded-md text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+            className="p-1.5 -mr-1 -mt-1 rounded-lg text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -87,7 +87,7 @@ export const Modal: React.FC<ModalProps> = ({
         <div className="px-5 py-4 overflow-y-auto text-zinc-300 text-xs">{children}</div>
 
         {footer && (
-          <div className="flex items-center justify-end gap-2.5 px-5 py-3 bg-zinc-950/60 border-t border-zinc-800/80">
+          <div className="flex items-center justify-end gap-2.5 px-5 py-3.5 bg-canvas/50 border-t border-line-subtle">
             {footer}
           </div>
         )}

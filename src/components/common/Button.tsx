@@ -23,25 +23,25 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const baseStyles =
-    "inline-flex items-center justify-center font-medium rounded-lg transition-all focus:outline-none focus:ring-1 focus:ring-zinc-400 disabled:opacity-40 disabled:cursor-not-allowed select-none";
+    "inline-flex items-center justify-center font-medium rounded-xl transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-white/15 disabled:opacity-50 disabled:cursor-not-allowed select-none whitespace-nowrap";
 
   const variantStyles = {
     primary:
-      "bg-zinc-100 hover:bg-white text-zinc-950 font-medium shadow-sm active:scale-[0.98]",
+      "bg-zinc-100 hover:bg-white text-zinc-950 font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.6),0_1px_2px_rgba(0,0,0,0.4)] active:scale-[0.98]",
     secondary:
-      "bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 hover:border-zinc-700 hover:text-white shadow-sm active:scale-[0.98]",
+      "bg-surface-elevated hover:bg-surface-hover text-zinc-200 border border-line hover:border-line-strong hover:text-white shadow-control active:scale-[0.98]",
     danger:
-      "bg-red-950/80 hover:bg-red-900 text-red-300 border border-red-800/80 hover:text-white active:scale-[0.98]",
+      "bg-rose-500/[0.12] hover:bg-rose-500/[0.2] text-rose-300 border border-rose-500/[0.25] hover:border-rose-500/[0.4] hover:text-rose-200 active:scale-[0.98]",
     outline:
-      "bg-transparent hover:bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-700 active:scale-[0.98]",
-    ghost: "bg-transparent hover:bg-zinc-800/60 text-zinc-400 hover:text-zinc-200",
+      "bg-transparent hover:bg-white/[0.05] text-zinc-300 hover:text-white border border-line hover:border-line-strong active:scale-[0.98]",
+    ghost: "bg-transparent hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100",
   };
 
   const sizeStyles = {
-    sm: "text-xs px-2.5 py-1.5 gap-1.5",
-    md: "text-xs px-3.5 py-2 gap-2 font-medium",
-    lg: "text-sm px-5 py-2.5 gap-2.5 font-medium",
-    icon: "p-2",
+    sm: "text-xs px-3 py-1.5 gap-1.5 rounded-[10px]",
+    md: "text-xs px-3.5 py-2 gap-2",
+    lg: "text-sm px-5 py-2.5 gap-2.5",
+    icon: "p-2 rounded-[10px]",
   };
 
   return (

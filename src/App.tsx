@@ -25,7 +25,6 @@ export const App: React.FC = () => {
     refreshDevices();
     loadHistory();
 
-    // Auto-poll devices periodically (pause when hidden; refreshDevices guards overlap)
     const interval = setInterval(() => {
       if (!document.hidden) {
         refreshDevices();
@@ -63,12 +62,12 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100 font-sans">
+    <div className="flex h-screen w-screen overflow-hidden app-canvas text-zinc-100 font-sans">
       <Sidebar />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <Header />
-        <main className="flex-1 overflow-hidden flex flex-col bg-zinc-950/70">
+        <main className="flex-1 overflow-hidden flex flex-col">
           <ErrorBoundary resetKey={currentView}>{renderView()}</ErrorBoundary>
         </main>
         <LogDrawer />
